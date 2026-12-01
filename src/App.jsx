@@ -22938,8 +22938,7 @@ function defaultCostoServicePorEquipo(modelo) {
 // Costo al cliente / a la instaladora de cada service, desglosado por equipo (un depto puede
 // tener 2 o 3 aires, cada uno con su propio costo) — para poder facturarle al cliente el detalle
 // equipo por equipo y que el total salga de sumar esas líneas, no de un monto único a ojo.
-function costosPorEquipoIniciales(entrada) {
-  const equipos = equiposDeUnidad(entrada);
+function costosPorEquipoIniciales(entrada, equipos) {
   const guardados = entrada.costosPorEquipo;
   if (Array.isArray(guardados) && guardados.length === equipos.length) {
     return guardados.map((c) => ({
@@ -22982,7 +22981,7 @@ function CostosPorEquipoLineas({ equipos, costos, onChange }) {
         {equipos.map((eq, i) => (
           <div key={i} className="flex items-center gap-2 flex-wrap p-1.5 rounded border" style={{ borderColor: BORDER, backgroundColor: "#FFFFFF" }}>
             <span className="text-xs min-w-0" style={{ color: INK, flexBasis: 160, flexGrow: 1 }}>
-              {eq.modelo || "Equipo sin modelo"}{eq.capacidad ? ` (${eq.capacidad})` : ""}
+              {Number(eq.cantidad) > 1 ? `${eq.cantidad}× ` : ""}{eq.modelo || "Equipo sin modelo"}{eq.capacidad ? ` (${eq.capacidad})` : ""}
             </span>
             <div style={{ width: 130 }}><Field label="Al cliente"><TextInput inputMode="numeric" value={fmtGsInput(costos[i]?.montoCliente)} onChange={(e) => set(i, { montoCliente: soloDigitos(e.target.value) })} placeholder="Ej: 330.000" /></Field></div>
             <div style={{ width: 130 }}><Field label="Instaladora"><TextInput inputMode="numeric" value={fmtGsInput(costos[i]?.montoInstalador)} onChange={(e) => set(i, { montoInstalador: soloDigitos(e.target.value) })} placeholder="Ej: 165.000" /></Field></div>
@@ -23097,10 +23096,20 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
   const unidadViva = (unidades || []).find((u) => u.id === entrada.unidadId);
   const clienteVivo = unidadViva?.cliente || entrada.cliente;
   const rucVivo = unidadViva?.ruc || "";
+  // Mismo criterio que el cliente/RUC vivos de arriba, pero para los equipos: la ficha de la unidad
+  // manda siempre que tenga equipos cargados — la copia que quedó congelada en la visita al
+  // programarla (entrada.equipos) muchas veces ni siquiera estaba vacía sino con un placeholder tipo
+  // "A relevar en la visita" cargado al agendar, antes de completar la ficha real. Si se corrige o
+  // completa la ficha después (como pasó acá), todos los services de esa unidad —pasados y
+  // futuros— tienen que mostrar el equipo real al costear, al pedido de facturación y al
+  // informe/factura para el cliente. Solo se usa la copia congelada si la unidad ya no existe más
+  // (ficha borrada) o nunca tuvo equipos cargados.
+  const equiposVivos = equiposDeUnidad(unidadViva || {});
+  const equipos = equiposVivos.length ? equiposVivos : equiposDeUnidad(entrada);
   const [abierto, setAbierto] = useState(false);
   const [fechaHecho, setFechaHecho] = useState(entrada.fechaHecho || todayISO());
   const [informe, setInforme] = useState(entrada.informe || "");
-  const [costos, setCostos] = useState(() => costosPorEquipoIniciales(entrada));
+  const [costos, setCostos] = useState(() => costosPorEquipoIniciales(entrada, equipos));
   const [garantiaTexto, setGarantiaTexto] = useState(entrada.garantiaTexto ?? defaultsReciboServicio(entrada.hito).garantiaTexto);
   const [proximoServicioTexto, setProximoServicioTexto] = useState(entrada.proximoServicioTexto ?? defaultsReciboServicio(entrada.hito).proximoServicioTexto);
   // A quién se le hace la factura: por defecto el mismo cliente (inquilino/dueño del depto) — si
@@ -23117,13 +23126,12 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
   const [proximoMeses, setProximoMeses] = useState(entrada.proximoMeses || "12");
   const [ocupado, setOcupado] = useState(false);
   const [mostrarFotos, setMostrarFotos] = useState(false);
-  const equipos = equiposDeUnidad(entrada);
   // Al abrir para editar un hecho ya cargado, arranca de los valores guardados — abrir con un
   // formulario en blanco era lo que obligaba a "recargar de cero" en vez de corregir un dato.
   const abrir = () => {
     setFechaHecho(entrada.fechaHecho || todayISO());
     setInforme(entrada.informe || "");
-    setCostos(costosPorEquipoIniciales(entrada));
+    setCostos(costosPorEquipoIniciales(entrada, equipos));
     setGarantiaTexto(entrada.garantiaTexto ?? defaultsReciboServicio(entrada.hito).garantiaTexto);
     setProximoServicioTexto(entrada.proximoServicioTexto ?? defaultsReciboServicio(entrada.hito).proximoServicioTexto);
     setFacturarA(entrada.facturarA || "mismoCliente");
@@ -23138,6 +23146,7 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
     const costosPorEquipo = costos.map((c) => ({ montoCliente: Number(c.montoCliente) || 0, montoInstalador: Number(c.montoInstalador) || 0 }));
     await onMarcarHecha({
       fechaHecho, informe: informe.trim(), costosPorEquipo,
+      equipos, // foto fija de los equipos realmente costeados en este service (ver nota de "equipos" arriba)
       montoCliente: costosPorEquipo.reduce((acc, c) => acc + c.montoCliente, 0),
       montoInstalador: costosPorEquipo.reduce((acc, c) => acc + c.montoInstalador, 0),
       garantiaTexto: garantiaTexto.trim(), proximoServicioTexto: proximoServicioTexto.trim(),
@@ -23160,7 +23169,7 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
     <div className="p-2 rounded border text-xs" style={{ borderColor: BORDER, backgroundColor: entrada.hecho ? "#E9F7EF" : "#FFFFFF" }}>
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <span style={{ color: INK }}>
-          <b>Depto {entrada.apartamento}</b> · {clienteVivo} · {textoEquiposUnidad(entrada)}
+          <b>Depto {entrada.apartamento}</b> · {clienteVivo} · {textoEquiposUnidad({ equipos })}
           {entrada.hito && <span style={{ color: MUTED }}> · service {entrada.hito}</span>}
         </span>
         {entrada.hecho ? (
@@ -23177,7 +23186,7 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
               const datosFactura = {
                 edificioNombre, apartamento: entrada.apartamento, cliente: clienteFactura, ruc: rucFactura,
                 clienteEmail: unidadViva?.email || "",
-                equipos: equiposDeUnidad(entrada).map((eq) => ({ ...eq, categoria: categoriaDeEquipo(eq.modelo) })),
+                equipos: equipos.map((eq) => ({ ...eq, categoria: categoriaDeEquipo(eq.modelo) })),
                 fechaServicio: entrada.fechaHecho, informe: entrada.informe,
                 costosPorEquipo: entrada.costosPorEquipo,
                 garantiaTexto: entrada.garantiaTexto, proximoServicioTexto: entrada.proximoServicioTexto,
@@ -23221,7 +23230,7 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
             {onPedidoFacturacion && (entrada.montoCliente > 0) && (
               <button
                 type="button"
-                onClick={() => onPedidoFacturacion({ ...entrada, cliente: clienteVivo, facturarRuc: entrada.facturarRuc || rucVivo || "" })}
+                onClick={() => onPedidoFacturacion({ ...entrada, cliente: clienteVivo, facturarRuc: entrada.facturarRuc || rucVivo || "", equipos })}
                 title={
                   pedidoExistente?.estado === "Enviado"
                     ? `Pedido de facturación ya enviado${pedidoExistente.enviadoEn ? ` el ${new Date(pedidoExistente.enviadoEn).toLocaleDateString("es-PY")}` : ""} — tocá para verlo/editarlo`
@@ -23431,11 +23440,30 @@ function VisitaPostventaCard({ visita, edificioNombre, productos, unidades, onMa
   return (
     <div className="rounded-lg border" style={{ borderColor: BORDER, backgroundColor: "#FAFBFC" }}>
       <button onClick={() => setAbierto((v) => !v)} className="w-full flex items-center justify-between gap-2 p-2.5 text-left">
-        <span className="text-sm" style={{ color: INK }}>
-          <b>{fmtDate(visita.fechaProgramada)}{visita.horaProgramada ? ` ${visita.horaProgramada}` : ""}</b> · {hechas}/{visita.unidades.length} unidades
-          {visita.notas ? ` · ${visita.notas}` : ""}
+        {/* Antes había que abrir la visita para saber qué deptos entraban y cuáles ya estaban
+            hechos — ahora esos chips van siempre visibles acá, coloreados igual que el resto de la
+            app (verde = hecho, ámbar = pendiente), para que de un vistazo se vea qué faltaba sin
+            tener que entrar fecha por fecha. */}
+        <span className="flex-1 min-w-0 flex flex-col gap-1">
+          <span className="text-sm" style={{ color: INK }}>
+            <b>{fmtDate(visita.fechaProgramada)}{visita.horaProgramada ? ` ${visita.horaProgramada}` : ""}</b>
+            <span style={{ color: MUTED }}> · {hechas}/{visita.unidades.length} unidades{visita.notas ? ` · ${visita.notas}` : ""}</span>
+          </span>
+          <span className="flex items-center gap-1 flex-wrap">
+            {visita.unidades.map((u) => (
+              <span
+                key={u.unidadId}
+                className="px-1.5 py-0.5 rounded-full text-[10px] font-medium"
+                style={{ backgroundColor: u.hecho ? "#E9F7EF" : "#FDF1E0", color: u.hecho ? "#15803D" : "#B45309" }}
+              >
+                Depto {u.apartamento}
+              </span>
+            ))}
+          </span>
           {!completa && visita.avisoEn && (
-            <span style={{ color: MUTED }}> · avisa {visita.avisoOffset === "mismo" ? "el mismo día" : "el día antes"} a las {visita.avisoHora}</span>
+            <span className="text-[11px]" style={{ color: MUTED }}>
+              Avisa {visita.avisoOffset === "mismo" ? "el mismo día" : "el día antes"} a las {visita.avisoHora}
+            </span>
           )}
         </span>
         <span className="flex items-center gap-2 shrink-0">

@@ -6824,7 +6824,7 @@ function armarPedidoDesdeServicePostventa(entrada, edificioNombre, { pedidos, gr
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0];
   const centro = centroCostoPorCodigo(centroCostoSugerido(edificioNombre));
   const notas = [`Service de mantenimiento — ${edificioNombre || ""}, Depto ${entrada.apartamento} (${fmtDate(entrada.fechaHecho)}).`];
-  if (facturarAOtro) notas.push(`Se factura a ${entrada.facturarNombre || "(sin nombre)"}, no al inquilino/dueño del depto (${entrada.cliente || "s/d"}).`);
+  if (facturarAOtro) notas.push(`Se factura a ${entrada.facturarNombre || "(sin nombre)"}, no al inquilino/dueño del depto (${entrada.clienteDepto || entrada.cliente || "s/d"}).`);
   if (entrada.garantiaTexto) notas.push(`Garantía: ${entrada.garantiaTexto}`);
   notas.push(entrada.proximoMantenimientoCoordinado
     ? `Próximo mantenimiento: coordinado para dentro de ${entrada.proximoMeses || 12} meses.`
@@ -22767,17 +22767,39 @@ function EdificioForm({ edificio, onGuardar, onCancelar }) {
 // Generación Empresariales S.A., igual que Quantum administra lo de AEON), no hay que volver a
 // tipear su RUC cada vez — se busca por nombre exacto (normalizado, sin importar mayúsculas/
 // acentos) entre TODAS las unidades de TODOS los edificios, no solo las de este edificio.
-function rucPorClienteEnUnidades(cliente, todasLasUnidades, excluirId) {
-  const clave = normClave(cliente);
+function rucPorClienteEnUnidades(nombre, todasLasUnidades, excluirId) {
+  const clave = normClave(nombre);
   if (!clave) return "";
-  const match = (todasLasUnidades || []).find((u) => u.id !== excluirId && u.ruc && normClave(u.cliente) === clave);
+  const match = (todasLasUnidades || []).find(
+    (u) => u.id !== excluirId && u.ruc && (normClave(u.cliente) === clave || normClave(u.empresaAdministra) === clave)
+  );
   return match?.ruc || "";
 }
-function UnidadPostventaForm({ unidad, productos, todasLasUnidades, onGuardar, onCancelar }) {
+// A nombre de quién va la razón social/RUC de la ficha por defecto: del cliente (propietario/
+// inquilino), de la empresa que administra la unidad, o de un tercero a mano (ej. una inmobiliaria
+// que no es ni el dueño ni la administración del edificio). El RUC de la ficha (u.ruc) es siempre
+// el de ESTA razón social, cualquiera sea — ver mismo criterio en UnidadVisitaRow (razonSocialVivo).
+function razonSocialDeUnidad(u) {
+  if (!u) return "";
+  if (u.facturarA === "administra") return u.empresaAdministra || u.cliente || "";
+  if (u.facturarA === "otro") return u.facturarNombre || u.cliente || "";
+  return u.cliente || "";
+}
+function UnidadPostventaForm({ unidad, edificio, productos, todasLasUnidades, onGuardar, onCancelar }) {
   const [apartamento, setApartamento] = useState(unidad?.apartamento || "");
   const [cliente, setCliente] = useState(unidad?.cliente || "");
-  const [ruc, setRuc] = useState(unidad?.ruc || "");
   const [telefono, setTelefono] = useState(unidad?.telefono || "");
+  // Si el apartamento se administra a través de una empresa (inmobiliaria, administración del
+  // edificio) distinta del propietario/inquilino — precargada con la del edificio si ya está
+  // cargada ahí (ver EdificioForm), porque suele ser la misma para todo el edificio, pero editable
+  // acá por si esta unidad puntual tiene otra.
+  const [empresaAdministra, setEmpresaAdministra] = useState(unidad?.empresaAdministra ?? edificio?.empresaAdministracion ?? "");
+  const [telefonoAdministra, setTelefonoAdministra] = useState(unidad?.telefonoAdministra ?? edificio?.telefonoAdministracion ?? "");
+  // A nombre de quién se factura por defecto (ver razonSocialDeUnidad) y su RUC — se puede
+  // excepcionar service por service desde "Facturar a" al marcar un service hecho.
+  const [facturarA, setFacturarA] = useState(unidad?.facturarA || "cliente");
+  const [facturarNombre, setFacturarNombre] = useState(unidad?.facturarNombre || "");
+  const [ruc, setRuc] = useState(unidad?.ruc || "");
   const [email, setEmail] = useState(unidad?.email || "");
   const [equipos, setEquipos] = useState(() => {
     const existentes = equiposDeUnidad(unidad);
@@ -22798,7 +22820,9 @@ function UnidadPostventaForm({ unidad, productos, todasLasUnidades, onGuardar, o
     try {
       await onGuardar({
         ...(unidad?.id ? { id: unidad.id } : {}),
-        apartamento: apartamento.trim(), cliente: cliente.trim(), ruc: ruc.trim(), telefono: telefono.trim(), email: email.trim(),
+        apartamento: apartamento.trim(), cliente: cliente.trim(), telefono: telefono.trim(),
+        empresaAdministra: empresaAdministra.trim(), telefonoAdministra: telefonoAdministra.trim(),
+        facturarA, facturarNombre: facturarNombre.trim(), ruc: ruc.trim(), email: email.trim(),
         equipos: equiposValidos, equipo: null, capacidad: null, tipoObra,
         fechaVenta: tipoObra === "ventaCero" ? fechaVenta : "",
         activo: true,
@@ -22807,26 +22831,48 @@ function UnidadPostventaForm({ unidad, productos, todasLasUnidades, onGuardar, o
     } catch (e) { setMsg(textoErrorFirestore(e, "unidadesPostventa")); }
     setOcupado(false);
   };
-  // Si el nombre coincide con el cliente de otra unidad que ya tiene RUC cargado (misma empresa de
-  // administración manejando varios deptos/edificios), lo trae solo — nunca pisa un RUC que ya se
-  // haya escrito a mano.
-  const completarRucSiCoincide = () => {
-    if (ruc.trim()) return;
-    const encontrado = rucPorClienteEnUnidades(cliente, todasLasUnidades, unidad?.id);
+  // Si el nombre coincide con el cliente o la empresa administradora de otra unidad que ya tiene
+  // RUC cargado (misma empresa manejando varios deptos/edificios), lo trae solo — nunca pisa un
+  // RUC que ya se haya escrito a mano.
+  const completarRucSiCoincide = (nombre) => {
+    if (ruc.trim() || !nombre.trim()) return;
+    const encontrado = rucPorClienteEnUnidades(nombre, todasLasUnidades, unidad?.id);
     if (encontrado) setRuc(encontrado);
   };
+  const razonSocialPreview = razonSocialDeUnidad({ cliente, empresaAdministra, facturarA, facturarNombre });
   return (
     <div className="p-3 rounded-lg border mb-2" style={{ borderColor: BORDER, backgroundColor: "#FFFFFF" }}>
       <p className="text-sm font-semibold mb-2" style={{ color: INK }}>{unidad?.id ? "Editar unidad" : "Nueva unidad"}</p>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
         <Field label="N° de apartamento"><TextInput value={apartamento} onChange={(e) => setApartamento(e.target.value)} placeholder="Ej: 302" /></Field>
-        <Field label="Cliente (inquilino/propietario, o empresa si administra el edificio)"><TextInput value={cliente} onChange={(e) => setCliente(e.target.value)} onBlur={completarRucSiCoincide} /></Field>
+        <Field label="Cliente (propietario o inquilino)"><TextInput value={cliente} onChange={(e) => setCliente(e.target.value)} onBlur={() => completarRucSiCoincide(cliente)} /></Field>
       </div>
-      <Field label="RUC (opcional — se completa solo si esta empresa ya administra otra unidad)"><TextInput value={ruc} onChange={(e) => setRuc(e.target.value)} placeholder="Ej: 80012345-6" /></Field>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
-        <Field label="Teléfono (opcional)"><TextInput value={telefono} onChange={(e) => setTelefono(e.target.value)} /></Field>
-        <Field label="Email (opcional — para mandarle el detalle y la factura)"><TextInput type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="cliente@mail.com" /></Field>
+        <Field label="Teléfono del cliente (opcional)"><TextInput value={telefono} onChange={(e) => setTelefono(e.target.value)} /></Field>
+        <Field label="Email del cliente (opcional — para mandarle el detalle y la factura)"><TextInput type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="cliente@mail.com" /></Field>
       </div>
+      <p className="text-[11px] font-semibold uppercase tracking-wide mt-2 mb-1" style={{ color: MUTED }}>Empresa que administra la unidad (opcional)</p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
+        <Field label="Nombre de la empresa administradora"><TextInput value={empresaAdministra} onChange={(e) => setEmpresaAdministra(e.target.value)} onBlur={() => completarRucSiCoincide(empresaAdministra)} placeholder="Ej: Generación Empresariales SA" /></Field>
+        <Field label="Teléfono de la administradora"><TextInput value={telefonoAdministra} onChange={(e) => setTelefonoAdministra(e.target.value)} /></Field>
+      </div>
+      <p className="text-[11px] font-semibold uppercase tracking-wide mt-2 mb-1" style={{ color: MUTED }}>Facturación</p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
+        <Field label="Razón social por defecto">
+          <Select value={facturarA} onChange={(e) => setFacturarA(e.target.value)}>
+            <option value="cliente">Al cliente ({cliente.trim() || "sin nombre"})</option>
+            <option value="administra">A la administradora ({empresaAdministra.trim() || "sin nombre"})</option>
+            <option value="otro">A otro nombre</option>
+          </Select>
+        </Field>
+        <Field label="RUC de esa razón social (opcional)"><TextInput value={ruc} onChange={(e) => setRuc(e.target.value)} placeholder="Ej: 80012345-6" /></Field>
+      </div>
+      {facturarA === "otro" && (
+        <Field label="Nombre / razón social"><TextInput value={facturarNombre} onChange={(e) => setFacturarNombre(e.target.value)} placeholder="Ej: Inmobiliaria XYZ" /></Field>
+      )}
+      <p className="text-xs mb-2" style={{ color: MUTED }}>
+        Cada service se va a facturar a <b style={{ color: INK }}>{razonSocialPreview || "sin nombre"}</b> salvo que se excepcione puntualmente al marcarlo hecho.
+      </p>
       <p className="text-[11px] font-semibold uppercase tracking-wide mt-2 mb-1" style={{ color: MUTED }}>Equipos instalados</p>
       <EquiposUnidadLineas equipos={equipos} productos={productos} onChange={setEquipos} />
       <Field label="Situación">
@@ -23096,6 +23142,11 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
   const unidadViva = (unidades || []).find((u) => u.id === entrada.unidadId);
   const clienteVivo = unidadViva?.cliente || entrada.cliente;
   const rucVivo = unidadViva?.ruc || "";
+  // Razón social por defecto de la ficha (cliente / empresa administradora / un tercero a mano —
+  // ver razonSocialDeUnidad): es lo que manda cuando este service puntual NO se excepciona con
+  // "Facturar a: otra empresa/persona" más abajo. rucVivo ya es siempre el RUC de ESTA razón
+  // social, se llame como se llame.
+  const razonSocialVivo = (unidadViva ? razonSocialDeUnidad(unidadViva) : "") || clienteVivo;
   // Mismo criterio que el cliente/RUC vivos de arriba, pero para los equipos: la ficha de la unidad
   // manda siempre que tenga equipos cargados — la copia que quedó congelada en la visita al
   // programarla (entrada.equipos) muchas veces ni siquiera estaba vacía sino con un placeholder tipo
@@ -23118,6 +23169,10 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
   const [facturarA, setFacturarA] = useState(entrada.facturarA || "mismoCliente");
   const [facturarNombre, setFacturarNombre] = useState(entrada.facturarNombre || "");
   const [facturarRuc, setFacturarRuc] = useState(entrada.facturarRuc || rucVivo || "");
+  // Con quién fue el contacto de ESTE service puntual (el inquilino/propietario o la empresa que
+  // administra la unidad) — a diferencia de facturarA (a quién se le cobra), esto es solo un
+  // registro histórico de quién atendió/coordinó la visita, no afecta la facturación.
+  const [contactoCon, setContactoCon] = useState(entrada.contactoCon || "cliente");
   // Próximo mantenimiento: a diferencia de garantiaTexto/proximoServicioTexto (solo texto libre
   // para el recibo), esto es una fecha real que alimenta la alerta de "service por coordinar" —
   // ver alertaUnidadPostventa/aplicarServiceHechoAUnidad. Arranca sin marcar: no asumir que se
@@ -23137,6 +23192,7 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
     setFacturarA(entrada.facturarA || "mismoCliente");
     setFacturarNombre(entrada.facturarNombre || "");
     setFacturarRuc(entrada.facturarRuc || rucVivo || "");
+    setContactoCon(entrada.contactoCon || "cliente");
     setCoordinarProximo(!!entrada.proximoMantenimientoCoordinado);
     setProximoMeses(entrada.proximoMeses || "12");
     setAbierto(true);
@@ -23151,6 +23207,7 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
       montoInstalador: costosPorEquipo.reduce((acc, c) => acc + c.montoInstalador, 0),
       garantiaTexto: garantiaTexto.trim(), proximoServicioTexto: proximoServicioTexto.trim(),
       facturarA, facturarNombre: facturarNombre.trim(), facturarRuc: facturarRuc.trim(),
+      contactoCon,
       proximoMantenimientoCoordinado: coordinarProximo, proximoMeses: Number(proximoMeses) || 12,
       coordinarProximo, // leído por aplicarServiceHechoAUnidad para setear proximoMantenimientoFecha en la unidad
     });
@@ -23181,7 +23238,7 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
               // facturarA/facturarNombre/facturarRuc (del formulario de "Marcar hecho") pisan el
               // dato vivo de la ficha cuando este service puntual se factura a otra empresa — ver
               // la misma prioridad en armarPedidoDesdeServicePostventa.
-              const clienteFactura = entrada.facturarA === "otro" ? (entrada.facturarNombre || "") : clienteVivo;
+              const clienteFactura = entrada.facturarA === "otro" ? (entrada.facturarNombre || "") : razonSocialVivo;
               const rucFactura = entrada.facturarRuc || rucVivo || "";
               const datosFactura = {
                 edificioNombre, apartamento: entrada.apartamento, cliente: clienteFactura, ruc: rucFactura,
@@ -23230,7 +23287,7 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
             {onPedidoFacturacion && (entrada.montoCliente > 0) && (
               <button
                 type="button"
-                onClick={() => onPedidoFacturacion({ ...entrada, cliente: clienteVivo, facturarRuc: entrada.facturarRuc || rucVivo || "", equipos })}
+                onClick={() => onPedidoFacturacion({ ...entrada, cliente: razonSocialVivo, clienteDepto: clienteVivo, facturarRuc: entrada.facturarRuc || rucVivo || "", equipos })}
                 title={
                   pedidoExistente?.estado === "Enviado"
                     ? `Pedido de facturación ya enviado${pedidoExistente.enviadoEn ? ` el ${new Date(pedidoExistente.enviadoEn).toLocaleDateString("es-PY")}` : ""} — tocá para verlo/editarlo`
@@ -23276,12 +23333,12 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
           )}
         </p>
       )}
-      {entrada.hecho && (entrada.facturarA === "otro" || entrada.facturarRuc || rucVivo || entrada.proximoMantenimientoCoordinado) && (
+      {entrada.hecho && (
         <p className="mt-0.5" style={{ color: MUTED }}>
-          {entrada.facturarA === "otro" && <>Factura a: <b style={{ color: INK }}>{entrada.facturarNombre || "(sin nombre)"}</b>{entrada.facturarRuc ? ` · RUC ${entrada.facturarRuc}` : ""}</>}
-          {entrada.facturarA !== "otro" && (entrada.facturarRuc || rucVivo) && <>RUC: <b style={{ color: INK }}>{entrada.facturarRuc || rucVivo}</b></>}
-          {(entrada.facturarA === "otro" || entrada.facturarRuc || rucVivo) && entrada.proximoMantenimientoCoordinado ? " · " : ""}
-          {entrada.proximoMantenimientoCoordinado && <>Próximo mantenimiento coordinado: en {entrada.proximoMeses || 12} meses</>}
+          Factura a: <b style={{ color: INK }}>{entrada.facturarA === "otro" ? (entrada.facturarNombre || "(sin nombre)") : (razonSocialVivo || "sin nombre")}</b>
+          {(entrada.facturarRuc || rucVivo) ? <> · RUC {entrada.facturarRuc || rucVivo}</> : ""}
+          {" · Contacto: "}<b style={{ color: INK }}>{entrada.contactoCon === "administra" ? (unidadViva?.empresaAdministra || "Administración") : "Inquilino/propietario"}</b>
+          {entrada.proximoMantenimientoCoordinado && <> · Próximo mantenimiento coordinado: en {entrada.proximoMeses || 12} meses</>}
         </p>
       )}
       {entrada.hecho && <AdjuntosFacturaService clave={claveAdjuntoServicePostventa(edificioNombre, entrada)} abierto={mostrarFotos} />}
@@ -23295,10 +23352,16 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
           </div>
           <CostosPorEquipoLineas equipos={equipos} costos={costos} onChange={setCostos} />
           <p className="text-[11px] font-semibold uppercase tracking-wide mt-1 mb-1" style={{ color: MUTED }}>Facturación</p>
+          <Field label="Contacto de este service">
+            <Select value={contactoCon} onChange={(e) => setContactoCon(e.target.value)}>
+              <option value="cliente">Con el inquilino/propietario ({clienteVivo || "sin nombre"})</option>
+              <option value="administra">Con la administración{unidadViva?.empresaAdministra ? ` (${unidadViva.empresaAdministra})` : ""}</option>
+            </Select>
+          </Field>
           <Field label="Facturar a">
             <Select value={facturarA} onChange={(e) => setFacturarA(e.target.value)}>
-              <option value="mismoCliente">Al mismo cliente ({clienteVivo || "sin nombre"})</option>
-              <option value="otro">A otra empresa/persona</option>
+              <option value="mismoCliente">Según la ficha ({razonSocialVivo || "sin nombre"})</option>
+              <option value="otro">A otra empresa/persona (excepción puntual)</option>
             </Select>
           </Field>
           {facturarA === "otro" && (
@@ -23598,7 +23661,7 @@ function EdificioDetalle({ edificio, unidades, todasLasUnidades, visitas, produc
       </div>
       {formUnidad && (
         <UnidadPostventaForm
-          unidad={formUnidad.id ? formUnidad : null} productos={productos} todasLasUnidades={todasLasUnidades}
+          unidad={formUnidad.id ? formUnidad : null} edificio={edificio} productos={productos} todasLasUnidades={todasLasUnidades}
           onGuardar={(u) => onGuardarUnidad({ ...u, edificioId: edificio.id })}
           onCancelar={() => setFormUnidad(null)}
         />

@@ -23117,7 +23117,7 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
   // sin pisar el nombre del cliente real que figura en la unidad.
   const [facturarA, setFacturarA] = useState(entrada.facturarA || "mismoCliente");
   const [facturarNombre, setFacturarNombre] = useState(entrada.facturarNombre || "");
-  const [facturarRuc, setFacturarRuc] = useState(entrada.facturarRuc || "");
+  const [facturarRuc, setFacturarRuc] = useState(entrada.facturarRuc || rucVivo || "");
   // Próximo mantenimiento: a diferencia de garantiaTexto/proximoServicioTexto (solo texto libre
   // para el recibo), esto es una fecha real que alimenta la alerta de "service por coordinar" —
   // ver alertaUnidadPostventa/aplicarServiceHechoAUnidad. Arranca sin marcar: no asumir que se
@@ -23136,7 +23136,7 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
     setProximoServicioTexto(entrada.proximoServicioTexto ?? defaultsReciboServicio(entrada.hito).proximoServicioTexto);
     setFacturarA(entrada.facturarA || "mismoCliente");
     setFacturarNombre(entrada.facturarNombre || "");
-    setFacturarRuc(entrada.facturarRuc || "");
+    setFacturarRuc(entrada.facturarRuc || rucVivo || "");
     setCoordinarProximo(!!entrada.proximoMantenimientoCoordinado);
     setProximoMeses(entrada.proximoMeses || "12");
     setAbierto(true);
@@ -23276,11 +23276,11 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
           )}
         </p>
       )}
-      {entrada.hecho && (entrada.facturarA === "otro" || entrada.facturarRuc || entrada.proximoMantenimientoCoordinado) && (
+      {entrada.hecho && (entrada.facturarA === "otro" || entrada.facturarRuc || rucVivo || entrada.proximoMantenimientoCoordinado) && (
         <p className="mt-0.5" style={{ color: MUTED }}>
           {entrada.facturarA === "otro" && <>Factura a: <b style={{ color: INK }}>{entrada.facturarNombre || "(sin nombre)"}</b>{entrada.facturarRuc ? ` · RUC ${entrada.facturarRuc}` : ""}</>}
-          {entrada.facturarA !== "otro" && entrada.facturarRuc && <>RUC: <b style={{ color: INK }}>{entrada.facturarRuc}</b></>}
-          {(entrada.facturarA === "otro" || entrada.facturarRuc) && entrada.proximoMantenimientoCoordinado ? " · " : ""}
+          {entrada.facturarA !== "otro" && (entrada.facturarRuc || rucVivo) && <>RUC: <b style={{ color: INK }}>{entrada.facturarRuc || rucVivo}</b></>}
+          {(entrada.facturarA === "otro" || entrada.facturarRuc || rucVivo) && entrada.proximoMantenimientoCoordinado ? " · " : ""}
           {entrada.proximoMantenimientoCoordinado && <>Próximo mantenimiento coordinado: en {entrada.proximoMeses || 12} meses</>}
         </p>
       )}
@@ -23297,7 +23297,7 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
           <p className="text-[11px] font-semibold uppercase tracking-wide mt-1 mb-1" style={{ color: MUTED }}>Facturación</p>
           <Field label="Facturar a">
             <Select value={facturarA} onChange={(e) => setFacturarA(e.target.value)}>
-              <option value="mismoCliente">Al mismo cliente ({entrada.cliente || "sin nombre"})</option>
+              <option value="mismoCliente">Al mismo cliente ({clienteVivo || "sin nombre"})</option>
               <option value="otro">A otra empresa/persona</option>
             </Select>
           </Field>

@@ -22701,6 +22701,15 @@ function defaultsReciboServicio(hito) {
 // filas con el modelo elegido del catálogo o a mano).
 function EquiposUnidadLineas({ equipos, productos, onChange }) {
   const set = (i, patch) => onChange(equipos.map((eq, j) => (j === i ? { ...eq, ...patch } : eq)));
+  // Al elegir un modelo del catálogo, la capacidad (BTU en aires, zonas/quemadores en anafes) sale
+  // sola de su ficha técnica (capacidadDeProducto) — no hay que volver a tipearla a mano. Si el
+  // modelo no está en el catálogo (cargado a mano, ej. MODELOS_POSTVENTA_LEGADO) no hay de dónde
+  // sacarla, así que la capacidad sigue siendo editable a mano en ese caso.
+  const setModelo = (i, v) => {
+    const producto = (productos || []).find((p) => p.nombre === v);
+    const capacidadAuto = producto ? capacidadDeProducto(producto) : "";
+    set(i, capacidadAuto ? { modelo: v, capacidad: capacidadAuto } : { modelo: v });
+  };
   const agregar = () => onChange([...equipos, { modelo: "", capacidad: "", cantidad: 1 }]);
   const quitar = (i) => onChange(equipos.filter((_, j) => j !== i));
   return (
@@ -22708,7 +22717,7 @@ function EquiposUnidadLineas({ equipos, productos, onChange }) {
       {equipos.map((eq, i) => (
         <div key={i} className="flex items-start gap-2 flex-wrap p-2 rounded border" style={{ borderColor: BORDER }}>
           <div style={{ minWidth: 200, flex: 1 }}>
-            <Field label="Modelo"><SelectorModeloOTexto productos={productos} modelosExtra={MODELOS_POSTVENTA_LEGADO} value={eq.modelo} onChange={(v) => set(i, { modelo: v })} placeholder="Modelo instalado" /></Field>
+            <Field label="Modelo"><SelectorModeloOTexto productos={productos} modelosExtra={MODELOS_POSTVENTA_LEGADO} value={eq.modelo} onChange={(v) => setModelo(i, v)} placeholder="Modelo instalado" /></Field>
           </div>
           <div style={{ width: 140 }}><Field label="Capacidad"><TextInput value={eq.capacidad} onChange={(e) => set(i, { capacidad: e.target.value })} placeholder="Ej: 12.000 BTU" /></Field></div>
           <div style={{ width: 80 }}><Field label="Cantidad"><TextInput type="number" min="1" value={eq.cantidad ?? 1} onChange={(e) => set(i, { cantidad: e.target.value })} /></Field></div>

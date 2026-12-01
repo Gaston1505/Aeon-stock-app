@@ -5915,13 +5915,19 @@ export default function App() {
           <PedidoFacturacionForm
             key={pedidoAnticipoTarget.id}
             cotizacionAnticipo={pedidoAnticipoTarget}
-            // Si ya existe un pedido de anticipo para esta cotización, reabrir el drawer edita ESE
-            // (el más reciente) en vez de crear uno nuevo — si no, cada vez que se reabre para
+            // Si ya existe un pedido de esta cotización TODAVÍA EN BORRADOR, reabrir el drawer edita
+            // ESE (el más reciente) en vez de crear uno nuevo — si no, cada vez que se reabre para
             // ajustar o reenviar el mismo pedido queda un duplicado nuevo en Firestore (bug real:
             // 5 pedidos idénticos de "Cocina"/CCI SA el 2026-11-20, ver memoria del pedido de
-            // facturación). Para pedir un anticipo realmente nuevo y aparte de uno ya enviado, hay
-            // que borrar o archivar el anterior primero.
-            pedidoExistente={[...pedidosFacturacion].filter((p) => p.cotizacionId === pedidoAnticipoTarget.id).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0]}
+            // facturación). Pero si el más reciente ya se ENVIÓ, no tiene sentido seguir editando
+            // ESE (ya salió de acá) — un nuevo click arranca un pedido nuevo y en blanco, pensado
+            // para pedir el saldo restante de la misma cotización (el banner de "ya se pidió
+            // facturar" de abajo ya suma los anteriores, enviados incluidos, así que no se duplica
+            // el monto pedido).
+            pedidoExistente={(() => {
+              const ultimo = [...pedidosFacturacion].filter((p) => p.cotizacionId === pedidoAnticipoTarget.id).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0];
+              return ultimo && ultimo.estado !== "Enviado" ? ultimo : undefined;
+            })()}
             pedidos={pedidosFacturacion}
             productos={productos} equipos={equipos} cotizaciones={cotizaciones} grupos={gruposEmpresas}
             onGuardar={guardarPedidoFacturacion}
@@ -5963,6 +5969,7 @@ export default function App() {
               <FacturasObra
                 facturas={facturasDeObra} remisiones={remisiones} pedidos={pedidosFacturacion}
                 empresa={empresa} obra={obra}
+                cotizacionPreseleccionada={c.id}
                 onGuardar={guardarFacturaObra} onBorrar={borrarFacturaObra}
               />
             </div>
@@ -19833,14 +19840,22 @@ function PagosObra({ ficha, cuenta, cotizaciones, onGuardar }) {
   );
 }
 
-function FacturasObra({ facturas, remisiones, pedidos, empresa, obra, onGuardar, onBorrar }) {
+// Tramo de la cotización que cubre una factura — solo tiene sentido cuando la factura viene
+// atada a una cotización puntual (ver FacturasObra). Un anticipo se factura ANTES de entregar
+// mercadería (sin remito todavía), por eso el tramo es independiente de los remitos elegidos.
+const TRAMOS_FACTURA_OBRA = { anticipo: "Anticipo", saldo: "Saldo" };
+
+function FacturasObra({ facturas, remisiones, pedidos, empresa, obra, onGuardar, onBorrar, cotizacionPreseleccionada }) {
   const [form, setForm] = useState(null);
   const [msg, setMsg] = useState(null);
   const [ocupado, setOcupado] = useState(false);
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
   const etiquetaRemito = (g) => `${g.remito ? `Remito ${g.remito}` : "Sin N° de remito"} · ${fmtDate(g.items[0]?.fecha)}`;
+  const cotsPosibles = (obra.cotizaciones || []).filter((c) => c.estado !== "Sin efecto");
+  const etiquetaCot = (c) => `${rubroDeCotizacion(c)}${c.nombre ? ` · ${c.nombre}` : ""} · ${usd(calcularTotalCotizacion(c))} · ${c.estado || "Pendiente"}`;
+  const pedidosDeLaCotizacion = form?.cotizacionId ? (pedidos || []).filter((p) => p.cotizacionId === form.cotizacionId) : [];
   const totalPedidosElegidos = form ? (form.remitoKeys || []).reduce((a, k) => a + totalPedido(pedidos.find((p) => p.remitoKey === k) || {}), 0) : 0;
-  const nueva = () => setForm({ id: null, numero: "", fecha: todayISO(), monto: "", remitoKeys: [], archivo: null, notas: "" });
+  const nueva = () => setForm({ id: null, numero: "", fecha: todayISO(), monto: "", remitoKeys: [], cotizacionId: cotizacionPreseleccionada || "", tramo: "", archivo: null, notas: "" });
   const alternarRemito = (k) => setForm((f) => ({ ...f, remitoKeys: f.remitoKeys.includes(k) ? f.remitoKeys.filter((x) => x !== k) : [...f.remitoKeys, k] }));
   const guardar = async () => {
     if (!form.numero.trim()) { setMsg({ tipo: "error", texto: "Cargá el número de factura." }); return; }
@@ -19849,7 +19864,9 @@ function FacturasObra({ facturas, remisiones, pedidos, empresa, obra, onGuardar,
     setMsg(null);
     try {
       await onGuardar({ ...(form.id ? { id: form.id } : {}), empresaKey: empresa.key, obraKey: obra.key, cliente: empresa.nombre, obra: obra.nombre,
-        numero: form.numero.trim(), fecha: form.fecha, monto: Number(form.monto), remitoKeys: form.remitoKeys, archivo: form.archivo || null, notas: form.notas.trim() });
+        numero: form.numero.trim(), fecha: form.fecha, monto: Number(form.monto), remitoKeys: form.remitoKeys,
+        cotizacionId: form.cotizacionId || "", tramo: form.cotizacionId ? form.tramo || "" : "",
+        archivo: form.archivo || null, notas: form.notas.trim() });
       setForm(null);
     } catch (e) { setMsg({ tipo: "error", texto: textoErrorFirestore(e, "facturasObra") }); }
     setOcupado(false);
@@ -19861,16 +19878,22 @@ function FacturasObra({ facturas, remisiones, pedidos, empresa, obra, onGuardar,
       <div className="space-y-1.5 mb-2">
         {facturas.map((f) => {
           const rem = (f.remitoKeys || []).map((k) => remisiones.find((g) => g.key === k)).filter(Boolean);
+          const cotFactura = f.cotizacionId ? (obra.cotizaciones || []).find((c) => c.id === f.cotizacionId) : null;
           return (
             <div key={f.id} className="flex items-start justify-between gap-2 text-xs p-2 rounded" style={{ backgroundColor: "#FFFFFF", border: `0.5px solid ${BORDER}` }}>
               <span style={{ color: INK }}>
                 <b>Factura {f.numero}</b> · {fmtDate(f.fecha)} · {usd(f.monto)}
+                {f.cotizacionId && (
+                  <span className="block" style={{ color: MUTED }}>
+                    {TRAMOS_FACTURA_OBRA[f.tramo] || "Factura"} de {cotFactura ? `${rubroDeCotizacion(cotFactura)}${cotFactura.nombre ? ` · ${cotFactura.nombre}` : ""}` : "una cotización borrada"}
+                  </span>
+                )}
                 {rem.length > 0 && <span className="block" style={{ color: MUTED }}>Remitos: {rem.map((g) => g.remito || "s/n").join(", ")}</span>}
                 {f.notas && <span className="block" style={{ color: MUTED }}>{f.notas}</span>}
               </span>
               <span className="flex gap-1 shrink-0 items-center">
                 {f.archivo?.data && <button type="button" onClick={() => abrirAdjunto(f.archivo)} className="text-xs underline" style={{ color: ACCENT }}>Ver</button>}
-                <button type="button" onClick={() => setForm({ id: f.id, numero: f.numero || "", fecha: f.fecha || "", monto: String(f.monto ?? ""), remitoKeys: f.remitoKeys || [], archivo: f.archivo || null, notas: f.notas || "" })} className="p-1 rounded hover:bg-gray-100"><Pencil size={12} style={{ color: MUTED }} /></button>
+                <button type="button" onClick={() => setForm({ id: f.id, numero: f.numero || "", fecha: f.fecha || "", monto: String(f.monto ?? ""), remitoKeys: f.remitoKeys || [], cotizacionId: f.cotizacionId || "", tramo: f.tramo || "", archivo: f.archivo || null, notas: f.notas || "" })} className="p-1 rounded hover:bg-gray-100"><Pencil size={12} style={{ color: MUTED }} /></button>
                 <button type="button" onClick={() => onBorrar(f.id)} className="p-1 rounded hover:bg-gray-100"><Trash2 size={12} style={{ color: MUTED }} /></button>
               </span>
             </div>
@@ -19884,6 +19907,21 @@ function FacturasObra({ facturas, remisiones, pedidos, empresa, obra, onGuardar,
             <Field label="N° de factura"><TextInput value={form.numero} onChange={(e) => set("numero", e.target.value)} placeholder="Ej: 001-001-0000123" /></Field>
             <Field label="Fecha"><TextInput type="date" value={form.fecha} onChange={(e) => set("fecha", e.target.value)} /></Field>
           </div>
+          <Field label="Cotización a la que corresponde (opcional)">
+            <Select value={form.cotizacionId} onChange={(e) => set("cotizacionId", e.target.value)}>
+              <option value="">— Ninguna / factura general de la obra —</option>
+              {cotsPosibles.map((c) => <option key={c.id} value={c.id}>{etiquetaCot(c)}</option>)}
+            </Select>
+          </Field>
+          {form.cotizacionId && (
+            <Field label="Tramo">
+              <Select value={form.tramo} onChange={(e) => set("tramo", e.target.value)}>
+                <option value="">Total / sin dividir</option>
+                <option value="anticipo">Anticipo</option>
+                <option value="saldo">Saldo</option>
+              </Select>
+            </Field>
+          )}
           {remisiones.length > 0 && (
             <Field label="Remitos que cubre esta factura">
               <div className="space-y-1">
@@ -19902,6 +19940,22 @@ function FacturasObra({ facturas, remisiones, pedidos, empresa, obra, onGuardar,
             <button type="button" onClick={() => set("monto", String(Math.round(totalPedidosElegidos * 100) / 100))} className="text-xs underline mb-2" style={{ color: ACCENT }}>
               Usar el total de los pedidos de facturación de esos remitos: {usd(totalPedidosElegidos)}
             </button>
+          )}
+          {pedidosDeLaCotizacion.length > 0 && (
+            <div className="mb-2">
+              <p className="text-[10px] mb-1" style={{ color: MUTED }}>Pedidos de facturación de esta cotización — tocá uno para usar su monto:</p>
+              <div className="flex gap-2 flex-wrap">
+                {pedidosDeLaCotizacion.map((ped) => (
+                  <button
+                    key={ped.id} type="button"
+                    onClick={() => set("monto", String(Math.round(totalPedido(ped) * 100) / 100))}
+                    className="text-xs underline" style={{ color: ACCENT }}
+                  >
+                    {fmtDate(ped.fecha)} · {usd(totalPedido(ped))}{ped.estado !== "Enviado" ? " (borrador)" : ""}
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
           <Field label="Factura (PDF o foto)"><AdjuntoPicker valor={form.archivo} onChange={(a) => set("archivo", a)} onError={(t) => setMsg(t ? { tipo: "error", texto: t } : null)} /></Field>
           <Field label="Notas (opcional)"><TextInput value={form.notas} onChange={(e) => set("notas", e.target.value)} /></Field>

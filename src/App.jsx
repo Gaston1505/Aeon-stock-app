@@ -22198,6 +22198,7 @@ function OrdenCompraForm({ orden, productos, matrizCostos, cotizaciones, comprom
   const [lineas, setLineas] = useState(orden?.lineas || []);
   const [productoId, setProductoId] = useState("");
   const [cantidadNueva, setCantidadNueva] = useState(1);
+  const [adelantoPct, setAdelantoPct] = useState(orden?.adelantoPct != null ? String(orden.adelantoPct) : "30");
   const [error, setError] = useState("");
 
   const productosDisponibles = useMemo(() => productos.filter((p) => !p.noDisponible), [productos]);
@@ -22218,9 +22219,10 @@ function OrdenCompraForm({ orden, productos, matrizCostos, cotizaciones, comprom
     }
     const cantidad = Number(cantidadNueva) || 1;
     const m3Unit = m3PorUnidad(productoSel);
+    const costoOrigenUnit = Number(productoSel.costoOrigen) || 0;
     setLineas([...lineas, {
       productoId: productoSel.id, codigo: productoSel.nombre, descripcion: productoSel.descripcion,
-      cantidad, m3Unit, m3Total: m3Unit * cantidad,
+      cantidad, m3Unit, m3Total: m3Unit * cantidad, costoOrigenUnit, montoCompra: costoOrigenUnit * cantidad,
     }]);
     setProductoId("");
     setCantidadNueva(1);
@@ -22230,11 +22232,14 @@ function OrdenCompraForm({ orden, productos, matrizCostos, cotizaciones, comprom
   const actualizarCantidad = (idx, v) => setLineas(lineas.map((l, i) => {
     if (i !== idx) return l;
     const cantidad = Number(v) || 0;
-    return { ...l, cantidad, m3Total: l.m3Unit * cantidad };
+    return { ...l, cantidad, m3Total: l.m3Unit * cantidad, montoCompra: (Number(l.costoOrigenUnit) || 0) * cantidad };
   }));
 
   const m3TotalPedido = lineas.reduce((acc, l) => acc + (Number(l.m3Total) || 0), 0);
+  const montoCompraTotal = lineas.reduce((acc, l) => acc + (Number(l.montoCompra) || 0), 0);
   const contenedoresSugeridos = useMemo(() => sugerirContenedores(m3TotalPedido, matriz.contenedores), [m3TotalPedido, matriz]);
+  const adelantoMonto = montoCompraTotal * (Number(adelantoPct) || 0) / 100;
+  const saldoMonto = montoCompraTotal - adelantoMonto;
 
   const submit = () => {
     if (lineas.length === 0) {
@@ -22242,7 +22247,10 @@ function OrdenCompraForm({ orden, productos, matrizCostos, cotizaciones, comprom
       return;
     }
     setError("");
-    onSave({ nombre: nombre.trim(), fecha, lineas, m3TotalPedido, contenedoresSugeridos, notas, estado });
+    onSave({
+      nombre: nombre.trim(), fecha, lineas, m3TotalPedido, contenedoresSugeridos, montoCompraTotal,
+      adelantoPct: Number(adelantoPct) || 0, adelantoMonto, notas, estado,
+    });
   };
 
   return (
@@ -22275,6 +22283,9 @@ function OrdenCompraForm({ orden, productos, matrizCostos, cotizaciones, comprom
             {m3PorUnidad(productoSel) === 0 && (
               <p className="text-xs mb-2" style={{ color: "#B45309" }}>Este producto no tiene "Cantidad por contenedor" cargada — no se puede calcular su m3.</p>
             )}
+            {(Number(productoSel.costoOrigen) || 0) === 0 && (
+              <p className="text-xs mb-2" style={{ color: "#B45309" }}>Este producto no tiene "Costo de origen" cargado — no se puede calcular su monto de compra.</p>
+            )}
             <SecondaryButton onClick={agregarLinea}><Plus size={14} /> Agregar al pedido</SecondaryButton>
           </>
         )}
@@ -22287,20 +22298,21 @@ function OrdenCompraForm({ orden, productos, matrizCostos, cotizaciones, comprom
               <div className="min-w-0 flex-1">
                 <span className="font-medium" style={{ color: INK }}>{l.codigo}</span>
                 <ProductoNombre codigo={l.codigo} className="block text-[11px]" style={{ color: MUTED }} />
-                <div className="flex items-center gap-1 mt-1">
+                <div className="flex items-center gap-1 mt-1 flex-wrap">
                   <input
                     type="number" min="1" value={l.cantidad}
                     onChange={(e) => actualizarCantidad(i, e.target.value)}
                     className="border rounded px-1 py-0.5 text-xs" style={{ width: 44, borderColor: BORDER }}
                   />
-                  <span style={{ color: MUTED }}>× {fmtN(l.m3Unit, 3)} m3 = {fmtN(l.m3Total)} m3</span>
+                  <span style={{ color: MUTED }}>× {fmtN(l.m3Unit, 3)} m3 = {fmtN(l.m3Total)} m3 · {usd(l.montoCompra)}</span>
                 </div>
               </div>
               <button onClick={() => quitarLinea(i)} className="shrink-0"><X size={13} style={{ color: MUTED }} /></button>
             </div>
           ))}
-          <div className="px-2.5 py-2 text-xs font-semibold flex justify-between" style={{ backgroundColor: ACCENT_LIGHT, color: ACCENT }}>
-            <span>Total</span><span>{fmtN(m3TotalPedido)} m3</span>
+          <div className="px-2.5 py-2 text-xs font-semibold" style={{ backgroundColor: ACCENT_LIGHT, color: ACCENT }}>
+            <div className="flex justify-between"><span>Total volumen</span><span>{fmtN(m3TotalPedido)} m3</span></div>
+            <div className="flex justify-between mt-0.5"><span>Total monto de compra</span><span>{usd(montoCompraTotal)}</span></div>
           </div>
         </div>
       )}
@@ -22308,6 +22320,20 @@ function OrdenCompraForm({ orden, productos, matrizCostos, cotizaciones, comprom
       {contenedoresSugeridos.length > 0 && (
         <div className="mb-4 px-3 py-2 rounded-lg text-sm" style={{ backgroundColor: "#FDF1E0", color: "#92400E" }}>
           Sugerencia de contenedores (revisar, no es definitivo): {contenedoresSugeridos.map((c) => `${c.cantidad}× ${c.tipo}`).join(" + ")}
+        </div>
+      )}
+
+      {lineas.length > 0 && (
+        <div className="mb-4 p-2.5 rounded" style={{ backgroundColor: "#F7F8FA" }}>
+          <Field label="Adelanto a fábrica (%)">
+            <TextInput type="number" min="0" max="100" value={adelantoPct} onChange={(e) => setAdelantoPct(e.target.value)} />
+          </Field>
+          <div className="flex justify-between text-xs" style={{ color: INK }}>
+            <span>Adelanto ({Number(adelantoPct) || 0}%)</span><span className="font-semibold">{usd(adelantoMonto)}</span>
+          </div>
+          <div className="flex justify-between text-xs mt-0.5" style={{ color: MUTED }}>
+            <span>Saldo contra entrega</span><span>{usd(saldoMonto)}</span>
+          </div>
         </div>
       )}
 
@@ -22345,6 +22371,12 @@ function OrdenCompraCard({ orden, onEdit, onDelete, onUpdate }) {
         <span className="text-xs" style={{ color: MUTED }}>{(orden.lineas || []).length} producto(s) · {fmtN(orden.m3TotalPedido || 0)} m3</span>
         <span className="text-[10px] px-1.5 py-0.5 rounded-full font-medium" style={{ backgroundColor: badge.bg, color: badge.color }}>{orden.estado}</span>
       </div>
+      {orden.montoCompraTotal > 0 && (
+        <p className="text-xs mt-1" style={{ color: INK }}>
+          {usd(orden.montoCompraTotal)}
+          {orden.adelantoPct > 0 && <span style={{ color: MUTED }}> · adelanto {orden.adelantoPct}% ({usd(orden.adelantoMonto)})</span>}
+        </p>
+      )}
       {(orden.contenedoresSugeridos || []).length > 0 && (
         <p className="text-xs mt-1.5" style={{ color: MUTED }}>
           Contenedores: {orden.contenedoresSugeridos.map((c) => `${c.cantidad}× ${c.tipo}`).join(" + ")}
@@ -22373,7 +22405,7 @@ function ArmadoPedidoView({ ordenesCompra, productos, cotizaciones, comprometida
       <div className="flex items-start justify-between mb-4 gap-4 flex-wrap">
         <div>
           <h2 className="text-xl font-bold" style={{ color: INK }}>Orden de Compra</h2>
-          <p className="text-sm mt-0.5" style={{ color: MUTED }}>Combiná productos por volumen (m3) para planificar una orden de compra a origen — la compra de la empresa a China, no una venta.</p>
+          <p className="text-sm mt-0.5" style={{ color: MUTED }}>Combiná productos por volumen (m3) y monto de compra para planificar una orden de compra a origen — la compra de la empresa a China, no una venta.</p>
         </div>
         <div className="flex items-center gap-2">
           <SearchBox value={query} onChange={onQuery} />

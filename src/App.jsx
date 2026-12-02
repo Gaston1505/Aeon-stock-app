@@ -15433,7 +15433,23 @@ function CotizacionForm({ productos, clientes, cotizaciones, matrizCostos, onGua
   const [comentarios, setComentarios] = useState(initial?.comentarios || "");
   const dI = useDescuentoInstalacion(initial);
   const [fechaEntregaEstimada, setFechaEntregaEstimada] = useState(initial?.fechaEntregaEstimada || FECHA_ENTREGA_DEFAULT);
+  // Toda cotización se arma en dólares (así está cargado el catálogo) — la moneda acá es solo
+  // cómo se MUESTRA el documento final: en guaraníes, los montos se convierten con el tipo de
+  // cambio cargado al lado (ver pdf.js/cotizacionExcel.js). Por volatilidad del tipo de cambio,
+  // una cotización en guaraníes arranca con menos días de validez (15 en vez de 30) — pero solo
+  // si el usuario no tocó la validez a mano todavía, para no pisarle un valor ya elegido.
+  const [moneda, setMoneda] = useState(initial?.moneda || "USD");
+  const [tipoCambio, setTipoCambio] = useState(initial?.tipoCambio ? String(initial.tipoCambio) : "");
   const [diasValidez, setDiasValidez] = useState(initial?.diasValidez ? String(initial.diasValidez) : "30");
+  const diasValidezTocadoRef = useRef(!!initial?.diasValidez);
+  const handleDiasValidez = (v) => {
+    diasValidezTocadoRef.current = true;
+    setDiasValidez(v);
+  };
+  const handleMoneda = (v) => {
+    setMoneda(v);
+    if (!diasValidezTocadoRef.current) setDiasValidez(v === "PYG" ? "15" : "30");
+  };
   const [formaPago, setFormaPago] = useState(initial?.formaPago || "A conversar");
   const [obs, setObs] = useState(initial?.obs || OBS_DEFAULT);
   const [lineas, setLineas] = useState(initial?.lineas || []);
@@ -15594,7 +15610,7 @@ function CotizacionForm({ productos, clientes, cotizaciones, matrizCostos, onGua
       instalacionDescripcion: descripcionFinal, instalacionMonto: montoFinal,
       serviciosAdicionales: dI.serviciosAdicionales,
       fechaEntregaEstimada, diasValidez: Number(diasValidez) || 30, formaPago, obs,
-      clienteReal,
+      clienteReal, moneda, tipoCambio: moneda === "PYG" ? Number(tipoCambio) || 0 : 0,
     };
   };
 
@@ -15624,6 +15640,10 @@ function CotizacionForm({ productos, clientes, cotizaciones, matrizCostos, onGua
     }
     if (lineas.length === 0) {
       setError("Agregá al menos un producto.");
+      return;
+    }
+    if (moneda === "PYG" && !(Number(tipoCambio) > 0)) {
+      setError("Cargá el tipo de cambio para mostrar la cotización en guaraníes.");
       return;
     }
     if (necesitaAvisoDescuento) {
@@ -15817,7 +15837,18 @@ function CotizacionForm({ productos, clientes, cotizaciones, matrizCostos, onGua
       <p className="text-base font-bold mt-4 mb-2" style={{ color: ACCENT }}>Datos del PDF</p>
       <Field label="Comentarios (opcional)"><TextInput value={comentarios} onChange={(e) => setComentarios(e.target.value)} /></Field>
       <Field label="Fecha de entrega estimada"><TextInput value={fechaEntregaEstimada} onChange={(e) => setFechaEntregaEstimada(e.target.value)} /></Field>
-      <Field label="Validez de la cotización (días)"><TextInput type="number" min="1" value={diasValidez} onChange={(e) => setDiasValidez(e.target.value)} /></Field>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
+        <Field label="Moneda del documento">
+          <Select value={moneda} onChange={(e) => handleMoneda(e.target.value)}>
+            <option value="USD">Dólares (U$S)</option>
+            <option value="PYG">Guaraníes (Gs.)</option>
+          </Select>
+        </Field>
+        {moneda === "PYG" && (
+          <Field label="Tipo de cambio (Gs. por U$S)"><TextInput type="number" min="0" value={tipoCambio} onChange={(e) => setTipoCambio(e.target.value)} placeholder="Ej: 7300" /></Field>
+        )}
+      </div>
+      <Field label="Validez de la cotización (días)"><TextInput type="number" min="1" value={diasValidez} onChange={(e) => handleDiasValidez(e.target.value)} /></Field>
       <Field label="Forma de pago"><TextInput value={formaPago} onChange={(e) => setFormaPago(e.target.value)} /></Field>
       <Field label="Observaciones"><TextInput value={obs} onChange={(e) => setObs(e.target.value)} /></Field>
 
@@ -17352,6 +17383,7 @@ function CotizacionDetalle({ c, productos }) {
         </div>
       )}
       <div className="mt-2 pt-2 space-y-0.5" style={{ borderTop: `0.5px solid ${BORDER}` }}>
+        {filaInfo("Moneda del PDF/Excel", c.moneda === "PYG" ? `Guaraníes (TC ${fmtGs(c.tipoCambio)} / U$S)` : "")}
         {filaInfo("Forma de pago", c.formaPago)}
         {filaInfo("Validez", c.diasValidez ? `${c.diasValidez} días` : "")}
         {filaInfo("Entrega estimada", c.fechaEntregaEstimada)}

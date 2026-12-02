@@ -1,5 +1,5 @@
 import ExcelJS from "exceljs";
-import { COMPANY, fmtFecha, fmtNum, montoEnLetras, legalTextCotizacion } from "./pdf";
+import { COMPANY, fmtFecha, fmtNum, montoEnLetras, montoEnLetrasGuaranies, legalTextCotizacion } from "./pdf";
 
 // Excel de la cotización que imita el diseño del PDF (mismo logo, colores, tabla y totales),
 // pero con las fotos de cada producto insertadas de verdad en la celda — la librería "xlsx"
@@ -34,6 +34,14 @@ export async function generateCotizacionExcelBuffer(cotizacion) {
   const lineas = cotizacion.lineas || [];
   const showEspec = lineas.some((l) => l.especValor);
   const especLabel = lineas.find((l) => l.especLabel)?.especLabel || "Espec.";
+
+  // Mismo criterio que generateCotizacionPdf: los montos siempre se guardan en dólares, en
+  // guaraníes solo cambia cómo se muestran (convertidos al tipo de cambio cargado).
+  const esGs = cotizacion.moneda === "PYG";
+  const tipoCambio = Number(cotizacion.tipoCambio) || 0;
+  const conv = (usd) => (esGs ? (Number(usd) || 0) * tipoCambio : Number(usd) || 0);
+  const numFmtMonto = esGs ? "#,##0" : "#,##0.00";
+  const etiquetaMoneda = esGs ? "Gs." : "U$S";
 
   const cols = [
     { key: "codigo", width: 18 },
@@ -130,7 +138,7 @@ export async function generateCotizacionExcelBuffer(cotizacion) {
   const headers = [
     "Producto", "Foto Ref.", "Descripción",
     ...(showEspec ? [especLabel] : []),
-    "Cant.", "Precio Unit. U$S", "TOTAL U$S",
+    "Cant.", `Precio Unit. ${etiquetaMoneda}`, `TOTAL ${etiquetaMoneda}`,
   ];
   headers.forEach((h, i) => {
     const cell = sheet.getCell(r, i + 1);
@@ -178,8 +186,8 @@ export async function generateCotizacionExcelBuffer(cotizacion) {
     }
 
     const cantCell = sheet.getCell(r, c); cantCell.value = cant; styleCell(cantCell, { align: "center", wrap: true }); c += 1;
-    const precioCell = sheet.getCell(r, c); precioCell.value = precio; precioCell.numFmt = "#,##0.00"; styleCell(precioCell, { align: "right", wrap: true }); c += 1;
-    const totalCell = sheet.getCell(r, c); totalCell.value = total; totalCell.numFmt = "#,##0.00"; styleCell(totalCell, { align: "right", wrap: true });
+    const precioCell = sheet.getCell(r, c); precioCell.value = conv(precio); precioCell.numFmt = numFmtMonto; styleCell(precioCell, { align: "right", wrap: true }); c += 1;
+    const totalCell = sheet.getCell(r, c); totalCell.value = conv(total); totalCell.numFmt = numFmtMonto; styleCell(totalCell, { align: "right", wrap: true });
 
     r += 1;
   }
@@ -201,15 +209,15 @@ export async function generateCotizacionExcelBuffer(cotizacion) {
     for (let c = 2; c < lastCol; c++) styleCell(sheet.getCell(r, c), { fill: opts.fill });
     const valCell = sheet.getCell(r, lastCol);
     valCell.value = value;
-    if (typeof value === "number") valCell.numFmt = "#,##0.00";
+    if (typeof value === "number") valCell.numFmt = opts.numFmt || "#,##0.00";
     styleCell(valCell, { bold: true, fill: opts.fill, color: opts.fill ? "FF565A5F" : undefined, align: "right" });
     r += 1;
   }
 
-  totalRow("Sub-total", subtotal, { fill: ACCENT_LIGHT });
+  totalRow("Sub-total", conv(subtotal), { fill: ACCENT_LIGHT, numFmt: numFmtMonto });
   if (incluirDescuento) {
-    totalRow("Descuento", descuentoValor === 0 ? "-" : (descuentoEsPorcentaje ? `${fmtNum(descuentoValor)}%` : descuentoValor));
-    totalRow("Total Descuento Incluido", totalConDescuento, { fill: ACCENT_LIGHT });
+    totalRow("Descuento", descuentoValor === 0 ? "-" : (descuentoEsPorcentaje ? `${fmtNum(descuentoValor)}%` : conv(descuentoValor)), { numFmt: numFmtMonto });
+    totalRow("Total Descuento Incluido", conv(totalConDescuento), { fill: ACCENT_LIGHT, numFmt: numFmtMonto });
   }
 
   if (cotizacion.comentarios) {
@@ -236,8 +244,8 @@ export async function generateCotizacionExcelBuffer(cotizacion) {
     sheet.mergeCells(r, 2, r, lastCol - 1);
     for (let c = 3; c < lastCol; c++) styleCell(sheet.getCell(r, c), { wrap: true });
     const instCell = sheet.getCell(r, lastCol);
-    instCell.value = instalacionMonto === 0 ? "-" : instalacionMonto;
-    if (typeof instCell.value === "number") instCell.numFmt = "#,##0.00";
+    instCell.value = instalacionMonto === 0 ? "-" : conv(instalacionMonto);
+    if (typeof instCell.value === "number") instCell.numFmt = numFmtMonto;
     styleCell(instCell, { bold: true, align: "right" });
     r += 1;
   }
@@ -245,14 +253,14 @@ export async function generateCotizacionExcelBuffer(cotizacion) {
   // Un renglón de aire entre el bloque de subtotal/descuento/instalación y el total final —
   // sin esto quedaban pegados y se leía como una sola masa de filas.
   r += 1;
-  totalRow("TOTAL IVA INCLUIDO", totalFinal, { fill: ACCENT_LIGHT });
+  totalRow("TOTAL IVA INCLUIDO", conv(totalFinal), { fill: ACCENT_LIGHT, numFmt: numFmtMonto });
 
   // Etiqueta + valor en columnas separadas (igual que Cliente:/Obra:), no un solo texto largo
   // fusionado en toda la fila — más prolijo y más fácil de leer de un vistazo.
   const letrasLabelCell = sheet.getCell(r, 1);
-  letrasLabelCell.value = "Dólares Americanos:";
+  letrasLabelCell.value = esGs ? "Guaraníes:" : "Dólares Americanos:";
   styleCell(letrasLabelCell, { bold: true });
-  sheet.getCell(r, 2).value = montoEnLetras(totalFinal);
+  sheet.getCell(r, 2).value = esGs ? montoEnLetrasGuaranies(conv(totalFinal)) : montoEnLetras(totalFinal);
   styleCell(sheet.getCell(r, 2));
   for (let c = 3; c <= lastCol; c++) styleCell(sheet.getCell(r, c));
   sheet.mergeCells(r, 2, r, lastCol);
@@ -270,7 +278,7 @@ export async function generateCotizacionExcelBuffer(cotizacion) {
 
   // Texto legal
   const legalTexto = [
-    legalTextCotizacion(!!cotizacion.incluirInstalacion, cotizacion.diasValidez),
+    legalTextCotizacion(!!cotizacion.incluirInstalacion, cotizacion.diasValidez, cotizacion.moneda, cotizacion.tipoCambio),
     `Forma de pago sugerida: ${cotizacion.formaPago || "A conversar"}.`,
     `OBS: ${cotizacion.obs || "Productos a retirar de depósito."}`,
   ].join("\n");

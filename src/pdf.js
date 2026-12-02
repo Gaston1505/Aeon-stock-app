@@ -42,10 +42,16 @@ const LEGAL_TEXT =
 // en dólares y vigencia (editable por cotización, 30 días por defecto), porque todavía es una
 // cotización. La cláusula de instalación depende de si esta cotización puntual la incluye — si
 // el cliente pagó instalación no tiene sentido que el mismo texto diga "no incluye".
-export function legalTextCotizacion(incluyeInstalacion, diasValidez) {
+export function legalTextCotizacion(incluyeInstalacion, diasValidez, moneda, tipoCambio) {
   const dias = Number(diasValidez) || 30;
+  // La cotización se arma siempre en dólares (catálogo en U$S) — en guaraníes es solo la
+  // conversión del documento final con el tipo de cambio cargado, así que la cláusula lo aclara
+  // en vez de decir simplemente "todo en guaraníes" (que sugeriría precios fijados en esa moneda).
+  const precioTxt = moneda === "PYG"
+    ? `TODOS LOS PRECIOS SE EXPRESAN EN GUARANÍES, CONVERTIDOS A UN TIPO DE CAMBIO DE GS. ${fmtGs(tipoCambio)} POR U$S, E IVA INCLUIDO.`
+    : "TODOS LOS PRECIOS SON EN DOLARES E IVA INCLUIDO.";
   return (
-    `TODOS LOS PRECIOS SON EN DOLARES E IVA INCLUIDO. La cotización es válida por ${dias} día${dias === 1 ? "" : "s"}. ` +
+    `${precioTxt} La cotización es válida por ${dias} día${dias === 1 ? "" : "s"}. ` +
     (incluyeInstalacion ? "" : "No incluye instalación. ") +
     "Garantía 1 año por daños de fábrica desde su instalación, extendible a 36 meses, siempre y cuando se realice " +
     "servicio de mantenimiento oficial antes de los 12 y 24 meses respectivamente desde su instalacion."
@@ -245,6 +251,15 @@ export async function generateCotizacionPdf(cotizacion, productos = []) {
   const lineas = cotizacion.lineas || [];
   const showEspec = lineas.some((l) => l.especValor);
 
+  // La cotización siempre guarda sus montos en dólares — en guaraníes, lo único que cambia es
+  // cómo se MUESTRA cada monto en el documento (convertido al tipo de cambio cargado), nunca el
+  // dato guardado. Ver misma idea en legalTextCotizacion.
+  const esGs = cotizacion.moneda === "PYG";
+  const tipoCambio = Number(cotizacion.tipoCambio) || 0;
+  const conv = (usd) => (esGs ? (Number(usd) || 0) * tipoCambio : Number(usd) || 0);
+  const fmtMonto = (usd) => (esGs ? fmtGs(conv(usd)) : fmtNum(usd));
+  const etiquetaMoneda = esGs ? "Gs." : "U$S";
+
   // Column layout
   const colCodigo = 75;
   const colFoto = 55;
@@ -344,8 +359,8 @@ export async function generateCotizacionPdf(cotizacion, productos = []) {
       ["Descripción", colDescripcion],
       ...(showEspec ? [[lineas.find((l) => l.especLabel)?.especLabel || "Espec.", colEspec]] : []),
       ["Cant.", colCant],
-      ["Precio Unit. U$S", colPrecio],
-      ["TOTAL U$S", colTotal],
+      [`Precio Unit. ${etiquetaMoneda}`, colPrecio],
+      [`TOTAL ${etiquetaMoneda}`, colTotal],
     ];
     headers.forEach(([label, w]) => {
       const lw = bold.widthOfTextAtSize(label, 6.5);
@@ -415,11 +430,11 @@ export async function generateCotizacionPdf(cotizacion, productos = []) {
     cx += colCant;
 
     rect(cx, y - rowH2, colPrecio, rowH2, { border: BORDER });
-    centerText(fmtNum(precio), cx, y, colPrecio, rowH2);
+    centerText(fmtMonto(precio), cx, y, colPrecio, rowH2);
     cx += colPrecio;
 
     rect(cx, y - rowH2, colTotal, rowH2, { border: BORDER });
-    centerText(fmtNum(total), cx, y, colTotal, rowH2);
+    centerText(fmtMonto(total), cx, y, colTotal, rowH2);
 
     y -= rowH2;
   }
@@ -439,7 +454,7 @@ export async function generateCotizacionPdf(cotizacion, productos = []) {
   rect(MARGIN, y - 16, CONTENT_W - colTotal, 16, { fill: ACCENT_LIGHT });
   text("Sub-total", MARGIN + 4, y - 11, { bold: true, size: 8, color: ACCENT });
   rect(MARGIN + CONTENT_W - colTotal, y - 16, colTotal, 16, { fill: ACCENT_LIGHT });
-  const subStr = fmtNum(subtotal);
+  const subStr = fmtMonto(subtotal);
   text(subStr, MARGIN + CONTENT_W - 4 - bold.widthOfTextAtSize(subStr, 8), y - 11, { bold: true, size: 8, color: ACCENT });
   y -= 16;
 
@@ -448,14 +463,14 @@ export async function generateCotizacionPdf(cotizacion, productos = []) {
     rect(MARGIN, y - 16, CONTENT_W - colTotal, 16, { border: BORDER });
     text("Descuento", MARGIN + 4, y - 11, { bold: true, size: 8 });
     rect(MARGIN + CONTENT_W - colTotal, y - 16, colTotal, 16, { border: BORDER });
-    const descStr = descuentoValor === 0 ? "-" : (descuentoEsPorcentaje ? `${fmtNum(descuentoValor)}%` : fmtNum(descuentoValor));
+    const descStr = descuentoValor === 0 ? "-" : (descuentoEsPorcentaje ? `${fmtNum(descuentoValor)}%` : fmtMonto(descuentoValor));
     text(descStr, MARGIN + CONTENT_W - 4 - bold.widthOfTextAtSize(descStr, 8), y - 11, { bold: true, size: 8, color: ACCENT });
     y -= 16;
 
     rect(MARGIN, y - 16, CONTENT_W - colTotal, 16, { fill: ACCENT_LIGHT });
     text("Total Descuento Incluido", MARGIN + 4, y - 11, { bold: true, size: 8, color: ACCENT });
     rect(MARGIN + CONTENT_W - colTotal, y - 16, colTotal, 16, { fill: ACCENT_LIGHT });
-    const totalDescStr = fmtNum(totalConDescuento);
+    const totalDescStr = fmtMonto(totalConDescuento);
     text(totalDescStr, MARGIN + CONTENT_W - 4 - bold.widthOfTextAtSize(totalDescStr, 8), y - 11, { bold: true, size: 8, color: ACCENT });
     y -= 16;
   }
@@ -478,7 +493,7 @@ export async function generateCotizacionPdf(cotizacion, productos = []) {
     instLines.forEach((line, i) => text(line, cx2 + 4, y - 11 - i * 9, { size: 7 }));
     cx2 += instDescW;
     rect(cx2, y - instH, colTotal, instH, { border: BORDER });
-    const instStr = instalacionMonto === 0 ? "-" : fmtNum(instalacionMonto);
+    const instStr = instalacionMonto === 0 ? "-" : fmtMonto(instalacionMonto);
     text(instStr, cx2 + colTotal - 4 - bold.widthOfTextAtSize(instStr, 8), y - 11, { bold: true, size: 8, color: ACCENT });
     y -= instH;
   }
@@ -487,13 +502,13 @@ export async function generateCotizacionPdf(cotizacion, productos = []) {
   rect(MARGIN, y - 16, CONTENT_W - colTotal, 16, { border: BORDER });
   text("TOTAL IVA INCLUIDO", MARGIN + 4, y - 11, { bold: true, size: 8 });
   rect(MARGIN + CONTENT_W - colTotal, y - 16, colTotal, 16, { fill: ACCENT_LIGHT });
-  const totalStr = fmtNum(totalFinal);
+  const totalStr = fmtMonto(totalFinal);
   text(totalStr, MARGIN + CONTENT_W - 4 - bold.widthOfTextAtSize(totalStr, 8), y - 11, { bold: true, size: 8, color: ACCENT });
   y -= 16;
 
   rect(MARGIN, y - 16, CONTENT_W, 16, { border: BORDER });
-  text("Dólares Americanos:", MARGIN + 4, y - 11, { bold: true, size: 7.5 });
-  text(montoEnLetras(totalFinal), MARGIN + 110, y - 11, { size: 7.5 });
+  text(esGs ? "Guaraníes:" : "Dólares Americanos:", MARGIN + 4, y - 11, { bold: true, size: 7.5 });
+  text(esGs ? montoEnLetrasGuaranies(conv(totalFinal)) : montoEnLetras(totalFinal), MARGIN + 110, y - 11, { size: 7.5 });
   y -= 24;
 
   // Fecha entrega estimada
@@ -520,7 +535,7 @@ export async function generateCotizacionPdf(cotizacion, productos = []) {
 
   // Legal terms
   ensureSpace(70);
-  const legalLines = wrapText(font, legalTextCotizacion(!!cotizacion.incluirInstalacion, cotizacion.diasValidez), 6.5, CONTENT_W - 10);
+  const legalLines = wrapText(font, legalTextCotizacion(!!cotizacion.incluirInstalacion, cotizacion.diasValidez, cotizacion.moneda, cotizacion.tipoCambio), 6.5, CONTENT_W - 10);
   const formaPagoLine = `Forma de pago sugerida: ${cotizacion.formaPago || "A conversar"}.`;
   const obsLine = `OBS: ${cotizacion.obs || "Productos a retirar de depósito."}`;
   const allLegal = [...legalLines, formaPagoLine, obsLine];
@@ -557,7 +572,7 @@ export async function generateCotizacionPdf(cotizacion, productos = []) {
 export function fmtNum(n) {
   return (Number(n) || 0).toLocaleString("es-PY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
-function fmtGs(n) {
+export function fmtGs(n) {
   return (Number(n) || 0).toLocaleString("es-PY", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 }
 export function montoEnLetrasGuaranies(monto) {

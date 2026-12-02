@@ -32,6 +32,7 @@ import {
   downloadFacturaMantenimientoPdf, generateFacturaMantenimientoPdf, nombreArchivoFacturaMantenimiento,
   asuntoMailMantenimientoCliente, textoMailMantenimientoCliente,
   downloadArmadoCombinacionPdf, nombreArchivoArmadoCombinacion,
+  downloadOrdenCompraPdf, imprimirOrdenCompraPdf, generateOrdenCompraPdf, nombreArchivoOrdenCompra,
   downloadRentabilidadPdf,
   downloadRentabilidadPorProductoPdf,
   downloadListaPreciosPdf, generateListaPreciosPdf, nombreArchivoListaPrecios,
@@ -3744,6 +3745,44 @@ export default function App() {
     setDescargandoId(null);
   };
 
+  const handleDescargarOrdenCompraPdf = async (orden) => {
+    setDescargandoId(orden.id + ":pdf");
+    setPdfError("");
+    try {
+      await downloadOrdenCompraPdf(orden, matrizCostosEfectiva);
+    } catch (e) {
+      console.error("Error generando PDF de la orden de compra", e);
+      setPdfError("No se pudo generar el PDF de la orden de compra. Probá de nuevo.");
+    }
+    setDescargandoId(null);
+  };
+
+  const handleImprimirOrdenCompraPdf = async (orden) => {
+    setDescargandoId(orden.id + ":imprimir");
+    setPdfError("");
+    try {
+      await imprimirOrdenCompraPdf(orden, matrizCostosEfectiva);
+    } catch (e) {
+      console.error("Error generando PDF para imprimir la orden de compra", e);
+      setPdfError("No se pudo abrir el PDF para imprimir. Probá de nuevo.");
+    }
+    setDescargandoId(null);
+  };
+
+  const handleCompartirOrdenCompraPdf = async (orden) => {
+    setDescargandoId(orden.id + ":compartir");
+    setPdfError("");
+    try {
+      const bytes = await generateOrdenCompraPdf(orden, matrizCostosEfectiva);
+      const ok = await compartirArchivo(bytes, nombreArchivoOrdenCompra(orden), `Orden de compra — ${orden.nombre || "pedido"}`);
+      if (!ok) await downloadOrdenCompraPdf(orden, matrizCostosEfectiva);
+    } catch (e) {
+      console.error("Error compartiendo la orden de compra", e);
+      setPdfError("No se pudo compartir el PDF de la orden de compra. Probá de nuevo.");
+    }
+    setDescargandoId(null);
+  };
+
   // Excel liviano con "xlsx" (ya cargado para el resto de la app) — a diferencia del de
   // Cotizaciones no lleva fotos, así que no hace falta el exceljs más pesado.
   const handleDescargarArmadoExcel = (armado) => {
@@ -5635,6 +5674,11 @@ export default function App() {
             onEdit={(o) => { setOrdenCompraEditando(o); setDrawer("orden-compra"); }}
             onDelete={deleteOrdenCompra}
             onUpdate={updateOrdenCompra}
+            onDescargarPdf={handleDescargarOrdenCompraPdf}
+            onImprimirPdf={handleImprimirOrdenCompraPdf}
+            onCompartir={handleCompartirOrdenCompraPdf}
+            descargandoId={descargandoId}
+            pdfError={pdfError}
           />
         )}
 
@@ -22382,13 +22426,15 @@ const ESTADO_ORDEN_COMPRA_BADGE = {
   Recibida: { color: "#15803D", bg: "#E9F7EF" },
 };
 
-function OrdenCompraCard({ orden, matrizCostos, onEdit, onDelete, onUpdate }) {
+function OrdenCompraCard({ orden, matrizCostos, onEdit, onDelete, onUpdate, onDescargarPdf, onImprimirPdf, onCompartir, descargandoId }) {
   const [abierto, setAbierto] = useState(false);
   const badge = ESTADO_ORDEN_COMPRA_BADGE[orden.estado] || ESTADO_ORDEN_COMPRA_BADGE.Borrador;
   const matriz = matrizCostos || MATRIZ_COSTOS_DEFAULT;
   const contenedores40HQ = contenedores40HQDe(orden.m3TotalPedido || 0, matriz.contenedores);
+  const cap40HQ = Number(matriz.contenedores?.["40HQ"]?.m3) || 0;
   const saldoMonto = (Number(orden.montoCompraTotal) || 0) - (Number(orden.adelantoMonto) || 0);
   const lineas = orden.lineas || [];
+  const ocupando = (accion) => descargandoId === `${orden.id}:${accion}`;
   return (
     <div className="rounded-lg p-3.5" style={{ backgroundColor: "#FFFFFF", border: `0.5px solid ${BORDER}` }}>
       <div className="flex items-start justify-between mb-1">
@@ -22424,31 +22470,92 @@ function OrdenCompraCard({ orden, matrizCostos, onEdit, onDelete, onUpdate }) {
       </button>
 
       {abierto && (
-        <div className="mt-2 rounded border overflow-hidden" style={{ borderColor: BORDER }}>
-          {lineas.map((l, i) => (
-            <div key={i} className="px-2.5 py-2 text-xs border-b last:border-0" style={{ borderColor: BORDER }}>
-              <span className="font-medium" style={{ color: INK }}>{l.codigo}</span>
-              <ProductoNombre codigo={l.codigo} className="block text-[11px]" style={{ color: MUTED }} />
-              <div style={{ color: MUTED }}>
-                {l.cantidad} × {fmtN(l.m3Unit, 3)} m3 = {fmtN(l.m3Total)} m3{l.m3Origen === "embalaje" ? " (por embalaje)" : ""} · {usd(l.montoCompra)}
-              </div>
+        <div className="mt-2">
+          <div className="rounded-lg overflow-hidden border" style={{ borderColor: BORDER }}>
+            <div className="px-3 py-2" style={{ backgroundColor: ACCENT, color: "#FFFFFF" }}>
+              <p className="text-xs font-bold tracking-wide">ORDEN DE COMPRA A FÁBRICA</p>
+              <p className="text-[10px] opacity-90">Pedido de la empresa a origen — no es una venta</p>
             </div>
-          ))}
-          <div className="px-2.5 py-2 text-xs font-semibold" style={{ backgroundColor: ACCENT_LIGHT, color: ACCENT }}>
-            <div className="flex justify-between"><span>Total volumen</span><span>{fmtN(orden.m3TotalPedido || 0)} m3</span></div>
-            {contenedores40HQ != null && (
-              <div className="flex justify-between mt-0.5"><span>Contenedores de 40HQ</span><span>≈ {fmtN(contenedores40HQ, 2)}</span></div>
+            <div className="px-3 py-2 text-xs flex flex-wrap gap-x-4 gap-y-0.5" style={{ backgroundColor: "#F7F8FA", color: MUTED }}>
+              <span><b style={{ color: INK }}>Pedido:</b> {orden.nombre || "Pedido sin nombre"}</span>
+              <span><b style={{ color: INK }}>Fecha:</b> {fmtDate(orden.fecha)}</span>
+              <span><b style={{ color: INK }}>Estado:</b> {orden.estado}</span>
+            </div>
+            <div className="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide" style={{ backgroundColor: ACCENT_LIGHT, color: ACCENT }}>
+              Productos del pedido
+            </div>
+            {lineas.map((l, i) => (
+              <div key={i} className="flex items-start justify-between gap-3 px-3 py-2 text-xs border-t" style={{ borderColor: BORDER }}>
+                <div className="min-w-0 flex-1">
+                  <span className="font-medium block" style={{ color: INK }}>{l.codigo}</span>
+                  <ProductoNombre codigo={l.codigo} className="block text-[11px]" style={{ color: MUTED }} />
+                  <span className="block text-[11px] mt-0.5" style={{ color: MUTED }}>
+                    {l.cantidad} un. × {fmtN(l.m3Unit, 3)} m3/u
+                  </span>
+                </div>
+                <div className="text-right shrink-0">
+                  <div style={{ color: INK }}>{fmtN(l.m3Total)} m3{l.m3Origen === "embalaje" ? " *" : ""}</div>
+                  <div className="font-medium mt-0.5" style={{ color: INK }}>{usd(l.montoCompra)}</div>
+                </div>
+              </div>
+            ))}
+            {lineas.some((l) => l.m3Origen === "embalaje") && (
+              <p className="px-3 py-1 text-[10px]" style={{ color: "#B45309", backgroundColor: "#FDF1E0" }}>
+                * m3 calculado con el volumen de embalaje cargado a mano (dato de respaldo, no la cantidad por contenedor).
+              </p>
             )}
-            <div className="flex justify-between mt-0.5"><span>Total monto de compra</span><span>{usd(orden.montoCompraTotal || 0)}</span></div>
-            {orden.adelantoPct > 0 && (
-              <>
-                <div className="flex justify-between mt-0.5 font-normal"><span>Adelanto ({orden.adelantoPct}%)</span><span>{usd(orden.adelantoMonto || 0)}</span></div>
-                <div className="flex justify-between mt-0.5 font-normal"><span>Saldo contra entrega</span><span>{usd(saldoMonto)}</span></div>
-              </>
+            <div className="px-3 py-2.5 text-xs border-t" style={{ borderColor: BORDER, backgroundColor: "#F7F8FA" }}>
+              <div className="flex justify-between"><span style={{ color: MUTED }}>Total volumen</span><span className="font-semibold" style={{ color: INK }}>{fmtN(orden.m3TotalPedido || 0)} m3</span></div>
+              {contenedores40HQ != null && (
+                <div className="flex justify-between mt-0.5"><span style={{ color: MUTED }}>≈ contenedores de 40HQ ({fmtN(cap40HQ)} m3 c/u)</span><span className="font-semibold" style={{ color: INK }}>{fmtN(contenedores40HQ, 2)}</span></div>
+              )}
+              <div className="flex justify-between mt-1.5 pt-1.5 border-t" style={{ borderColor: BORDER }}>
+                <span className="font-semibold" style={{ color: INK }}>Total monto de compra</span>
+                <span className="font-bold" style={{ color: ACCENT }}>{usd(orden.montoCompraTotal || 0)}</span>
+              </div>
+              {orden.adelantoPct > 0 && (
+                <>
+                  <div className="flex justify-between mt-0.5"><span style={{ color: MUTED }}>Adelanto a fábrica ({orden.adelantoPct}%)</span><span style={{ color: INK }}>{usd(orden.adelantoMonto || 0)}</span></div>
+                  <div className="flex justify-between mt-0.5"><span style={{ color: MUTED }}>Saldo contra entrega</span><span style={{ color: INK }}>{usd(saldoMonto)}</span></div>
+                </>
+              )}
+            </div>
+            {orden.notas && (
+              <div className="px-3 py-2 text-xs border-t" style={{ borderColor: BORDER, color: MUTED }}><b style={{ color: INK }}>Notas:</b> {orden.notas}</div>
             )}
           </div>
-          {orden.notas && (
-            <div className="px-2.5 py-2 text-xs" style={{ color: MUTED }}>Notas: {orden.notas}</div>
+
+          {(onDescargarPdf || onImprimirPdf || onCompartir) && (
+            <div className="flex items-center gap-2 mt-2.5 flex-wrap">
+              {onImprimirPdf && (
+                <button
+                  onClick={() => onImprimirPdf(orden)} disabled={ocupando("imprimir")}
+                  title="Abre el diálogo de imprimir del navegador con el PDF ya cargado"
+                  className="text-xs px-2.5 py-1.5 rounded border flex items-center gap-1 disabled:opacity-50"
+                  style={{ borderColor: BORDER, color: INK }}
+                >
+                  <Printer size={13} /> {ocupando("imprimir") ? "Abriendo..." : "Imprimir"}
+                </button>
+              )}
+              {onDescargarPdf && (
+                <button
+                  onClick={() => onDescargarPdf(orden)} disabled={ocupando("pdf")}
+                  className="text-xs px-2.5 py-1.5 rounded border flex items-center gap-1 disabled:opacity-50"
+                  style={{ borderColor: BORDER, color: INK }}
+                >
+                  <Download size={13} /> {ocupando("pdf") ? "Generando..." : "Descargar PDF"}
+                </button>
+              )}
+              {onCompartir && (
+                <button
+                  onClick={() => onCompartir(orden)} disabled={ocupando("compartir")}
+                  className="text-xs px-2.5 py-1.5 rounded border flex items-center gap-1 disabled:opacity-50"
+                  style={{ borderColor: BORDER, color: INK }}
+                >
+                  <Share2 size={13} /> {ocupando("compartir") ? "Generando..." : "Compartir"}
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -22467,7 +22574,7 @@ function OrdenCompraCard({ orden, matrizCostos, onEdit, onDelete, onUpdate }) {
   );
 }
 
-function ArmadoPedidoView({ ordenesCompra, productos, matrizCostos, cotizaciones, comprometidas, query, onQuery, onNew, onEdit, onDelete, onUpdate }) {
+function ArmadoPedidoView({ ordenesCompra, productos, matrizCostos, cotizaciones, comprometidas, query, onQuery, onNew, onEdit, onDelete, onUpdate, onDescargarPdf, onImprimirPdf, onCompartir, descargandoId, pdfError }) {
   const q = query.toLowerCase();
   const filtradas = ordenesCompra.filter((o) => !q || (o.nombre || "").toLowerCase().includes(q));
   const ordenadas = [...filtradas].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
@@ -22483,12 +22590,16 @@ function ArmadoPedidoView({ ordenesCompra, productos, matrizCostos, cotizaciones
           <PrimaryButton onClick={onNew}><Plus size={15} /> Nuevo pedido</PrimaryButton>
         </div>
       </div>
+      {pdfError && <p className="text-xs mb-3" style={{ color: "#B91C1C" }}>{pdfError}</p>}
       {ordenadas.length === 0 ? (
         <EmptyState icon={ShoppingCart} title="Todavía no hay pedidos armados" subtitle="Usá el botón de arriba para armar el primero." />
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {ordenadas.map((o) => (
-            <OrdenCompraCard key={o.id} orden={o} matrizCostos={matrizCostos} onEdit={onEdit} onDelete={onDelete} onUpdate={onUpdate} />
+            <OrdenCompraCard
+              key={o.id} orden={o} matrizCostos={matrizCostos} onEdit={onEdit} onDelete={onDelete} onUpdate={onUpdate}
+              onDescargarPdf={onDescargarPdf} onImprimirPdf={onImprimirPdf} onCompartir={onCompartir} descargandoId={descargandoId}
+            />
           ))}
         </div>
       )}

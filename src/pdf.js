@@ -2935,6 +2935,182 @@ export async function downloadArmadoCombinacionPdf(armado) {
   downloadBlob(bytes, nombreArchivoArmadoCombinacion(armado), "application/pdf");
 }
 
+// ---------- Orden de Compra (pedido a fábrica — compra de la empresa a origen, no una venta) ----------
+function fmtDecPdf(n, dec = 2) {
+  return (Number(n) || 0).toLocaleString("es-PY", { minimumFractionDigits: dec, maximumFractionDigits: dec });
+}
+const ESTADO_ORDEN_COMPRA_BADGE_PDF = {
+  Borrador: { label: "BORRADOR", color: ACCENT },
+  Enviada: { label: "ENVIADA", color: rgb(0xb4 / 255, 0x53 / 255, 0x09 / 255) },
+  Recibida: { label: "RECIBIDA", color: rgb(0x15 / 255, 0x80 / 255, 0x3d / 255) },
+};
+
+export async function generateOrdenCompraPdf(orden, matrizCostos) {
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+
+  const base = import.meta.env.BASE_URL;
+  const logoBytes = await fetchBytes(`${base}aeon-logo.jpg`);
+  const logoImg = logoBytes ? await pdf.embedJpg(logoBytes) : null;
+
+  const cols = [
+    { key: "codigo", label: "Código", w: 105 },
+    { key: "producto", label: "Producto", w: 0 },
+    { key: "cantidad", label: "Cant.", w: 45 },
+    { key: "m3Unit", label: "m3 / u.", w: 60 },
+    { key: "m3Total", label: "m3 total", w: 60 },
+    { key: "montoCompra", label: "Monto de compra", w: 85 },
+  ];
+  const fixedW = cols.filter((c) => c.w).reduce((acc, c) => acc + c.w, 0);
+  cols.find((c) => c.key === "producto").w = AC_CONTENT_W - fixedW;
+
+  let page = pdf.addPage([AC_PAGE_W, AC_PAGE_H]);
+  let y = AC_PAGE_H - AC_MARGIN;
+
+  function newPage() { page = pdf.addPage([AC_PAGE_W, AC_PAGE_H]); y = AC_PAGE_H - AC_MARGIN; }
+  function ensureSpace(h) { if (y - h < AC_MARGIN) newPage(); }
+  function text(t, x, yy, opts = {}) {
+    page.drawText(String(t ?? ""), { x, y: yy, size: opts.size || 7, font: opts.bold ? bold : font, color: opts.color || INK });
+  }
+  function textRight(t, xRight, yy, opts = {}) {
+    const f = opts.bold ? bold : font;
+    const w = f.widthOfTextAtSize(String(t ?? ""), opts.size || 7);
+    text(t, xRight - w, yy, opts);
+  }
+  function rect(x, yy, w, h, opts = {}) {
+    page.drawRectangle({ x, y: yy, width: w, height: h, color: opts.fill, borderColor: opts.border, borderWidth: opts.border ? 0.5 : 0 });
+  }
+
+  if (logoImg) {
+    const w = 75;
+    const h = (logoImg.height / logoImg.width) * w;
+    page.drawImage(logoImg, { x: AC_MARGIN, y: y - h, width: w, height: h });
+  }
+  text(COMPANY.razonSocial, AC_MARGIN + 85, y - 10, { bold: true, size: 9 });
+  text(`Pedido: ${orden.nombre || "Pedido sin nombre"}`, AC_MARGIN + 85, y - 22, { size: 8 });
+  const badge = ESTADO_ORDEN_COMPRA_BADGE_PDF[orden.estado] || ESTADO_ORDEN_COMPRA_BADGE_PDF.Borrador;
+  text(`Estado: ${badge.label}`, AC_MARGIN + 85, y - 33, { size: 8, bold: true, color: badge.color });
+  const fechaStr = `Fecha: ${fmtFecha(orden.fecha)}`;
+  textRight(fechaStr, AC_PAGE_W - AC_MARGIN, y - 10, { size: 8 });
+  y -= 48;
+
+  rect(AC_MARGIN, y - 18, AC_CONTENT_W, 18, { fill: ACCENT });
+  const titulo = "ORDEN DE COMPRA A FÁBRICA — PEDIDO DE LA EMPRESA A ORIGEN";
+  const titleW = bold.widthOfTextAtSize(titulo, 10);
+  text(titulo, AC_MARGIN + AC_CONTENT_W / 2 - titleW / 2, y - 13, { bold: true, size: 10, color: WHITE });
+  y -= 18;
+  y -= 8;
+
+  function drawHeader() {
+    rect(AC_MARGIN, y - 16, AC_CONTENT_W, 16, { fill: ACCENT_LIGHT });
+    let cx = AC_MARGIN;
+    cols.forEach((c) => {
+      const lw = bold.widthOfTextAtSize(c.label, 7);
+      text(c.label, cx + c.w / 2 - lw / 2, y - 11, { bold: true, size: 7, color: ACCENT });
+      cx += c.w;
+    });
+    y -= 16;
+  }
+  drawHeader();
+
+  const lineas = orden.lineas || [];
+  for (const l of lineas) {
+    const values = {
+      codigo: l.codigo || "",
+      producto: `${l.descripcion || ""}${l.m3Origen === "embalaje" ? " (m3 por embalaje, dato de respaldo)" : ""}`,
+      cantidad: String(l.cantidad ?? ""),
+      m3Unit: fmtDecPdf(l.m3Unit, 3),
+      m3Total: fmtDecPdf(l.m3Total, 2),
+      montoCompra: `U$S ${fmtNum(l.montoCompra)}`,
+    };
+    const wrapped = {};
+    let maxLines = 1;
+    for (const c of cols) {
+      const lines = wrapText(font, values[c.key], 7, c.w - 6);
+      wrapped[c.key] = lines;
+      maxLines = Math.max(maxLines, lines.length);
+    }
+    const rowH = Math.max(maxLines * 9 + 4, 18);
+    ensureSpace(rowH + 20);
+    if (y === AC_PAGE_H - AC_MARGIN) drawHeader();
+
+    let cx = AC_MARGIN;
+    for (const c of cols) {
+      rect(cx, y - rowH, c.w, rowH, { border: BORDER });
+      const lines = wrapped[c.key];
+      const blockH = lines.length * 9;
+      const top = y - (rowH - blockH) / 2 - 7;
+      const alignRight = c.key === "m3Unit" || c.key === "m3Total" || c.key === "montoCompra" || c.key === "cantidad";
+      lines.forEach((line, i) => {
+        if (alignRight) textRight(line, cx + c.w - 4, top - i * 9, { size: 7 });
+        else text(line, cx + 4, top - i * 9, { size: 7 });
+      });
+      cx += c.w;
+    }
+    y -= rowH;
+  }
+
+  // Totales — siempre medidos en un único tipo de contenedor (40HQ), nunca una mezcla de tipos.
+  const m3TotalPedido = Number(orden.m3TotalPedido) || lineas.reduce((acc, l) => acc + (Number(l.m3Total) || 0), 0);
+  const montoCompraTotal = Number(orden.montoCompraTotal) || lineas.reduce((acc, l) => acc + (Number(l.montoCompra) || 0), 0);
+  const cap40HQ = Number(matrizCostos?.contenedores?.["40HQ"]?.m3) || 76.40;
+  const contenedores40HQ = cap40HQ > 0 && m3TotalPedido > 0 ? m3TotalPedido / cap40HQ : null;
+  const adelantoPct = Number(orden.adelantoPct) || 0;
+  const adelantoMonto = Number(orden.adelantoMonto) || (montoCompraTotal * adelantoPct / 100);
+  const saldoMonto = montoCompraTotal - adelantoMonto;
+
+  ensureSpace(110);
+  y -= 10;
+  const totalesX = AC_MARGIN + AC_CONTENT_W - 260;
+  const filaTotal = (label, valor, opts = {}) => {
+    text(label, totalesX, y, { size: 8.5, color: opts.muted ? ACCENT : INK, bold: opts.bold });
+    textRight(valor, AC_MARGIN + AC_CONTENT_W, y, { size: 8.5, bold: true, color: opts.color || INK });
+    y -= 13;
+  };
+  rect(totalesX - 10, y + 3, AC_CONTENT_W - (totalesX - AC_MARGIN - 10), 1, { fill: BORDER });
+  filaTotal("Total volumen", `${fmtDecPdf(m3TotalPedido, 2)} m3`);
+  if (contenedores40HQ != null) filaTotal(`Contenedores de 40HQ, aprox. (${fmtDecPdf(cap40HQ, 2)} m3 c/u)`, fmtDecPdf(contenedores40HQ, 2), { muted: true });
+  filaTotal("Total monto de compra", `U$S ${fmtNum(montoCompraTotal)}`, { bold: true });
+  if (adelantoPct > 0) {
+    filaTotal(`Adelanto a fábrica (${adelantoPct}%)`, `U$S ${fmtNum(adelantoMonto)}`);
+    filaTotal("Saldo contra entrega", `U$S ${fmtNum(saldoMonto)}`, { muted: true });
+  }
+
+  if (orden.notas) {
+    ensureSpace(30);
+    y -= 6;
+    text("Notas:", AC_MARGIN, y, { bold: true, size: 8 });
+    const lineasNota = wrapText(font, orden.notas, 7.5, AC_CONTENT_W);
+    lineasNota.forEach((l, i) => text(l, AC_MARGIN, y - 11 - i * 10, { size: 7.5, color: ACCENT }));
+    y -= 11 + lineasNota.length * 10;
+  }
+
+  ensureSpace(24);
+  y -= 14;
+  text(
+    "Documento interno de planificación de compra a fábrica (origen) — no constituye una venta ni una factura.",
+    AC_MARGIN, y, { size: 7, color: ACCENT }
+  );
+
+  return pdf.save();
+}
+
+export function nombreArchivoOrdenCompra(orden) {
+  const partes = ["Orden_compra", orden.fecha || "", limpiarNombreArchivo(orden.nombre) || "pedido"].filter(Boolean);
+  return `${partes.join("_")}.pdf`;
+}
+
+export async function downloadOrdenCompraPdf(orden, matrizCostos) {
+  const bytes = await generateOrdenCompraPdf(orden, matrizCostos);
+  downloadBlob(bytes, nombreArchivoOrdenCompra(orden), "application/pdf");
+}
+
+export async function imprimirOrdenCompraPdf(orden, matrizCostos) {
+  const bytes = await generateOrdenCompraPdf(orden, matrizCostos);
+  imprimirBlob(bytes, "application/pdf");
+}
+
 // ---------- Ficha técnica de Aire Acondicionado (generada, no subida a mano) ----------
 // Mismo esqueleto fijo para cualquier fábrica (Midea, TCL, Chigo...) — lo único que cambia por
 // producto son los valores y las dos fotos (unidad interior / unidad exterior). `datos` trae los

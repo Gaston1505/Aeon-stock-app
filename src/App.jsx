@@ -12244,6 +12244,10 @@ function ProductoForm({ producto, defaults, matrizCostos, productos, onSave }) {
   const [fabrica, setFabrica] = useState(producto?.fabrica || "");
   const [contenedorTipo, setContenedorTipo] = useState(producto?.contenedorTipo || "40HQ");
   const [contenedorCantidad, setContenedorCantidad] = useState(producto ? String(producto.contenedorCantidad ?? "") : "");
+  // Volumen de la caja de embalaje (m3) — solo se usa en Orden de Compra cuando no hay "Cantidad
+  // por contenedor" cargada (ese es el dato confiable, de la Matriz de costos); este es el
+  // respaldo cuando todavía no se cargó, tomado de la ficha técnica/embalaje.
+  const [embalajeM3, setEmbalajeM3] = useState(producto ? String(producto.embalajeM3 ?? "") : "");
   const [stockDisponible, setStockDisponible] = useState(producto ? String(producto.stockDisponible ?? "") : "");
   const [stockMinimo, setStockMinimo] = useState(producto ? String(producto.stockMinimo ?? "") : "");
   const [foto, setFoto] = useState(producto?.foto || "");
@@ -12369,6 +12373,7 @@ function ProductoForm({ producto, defaults, matrizCostos, productos, onSave }) {
         markupListaPct: markupPropio === "" ? null : Number(markupPropio),
         codigoFabrica: codigoFabrica.trim(), fabrica: fabrica.trim(),
         contenedorTipo, contenedorCantidad: Number(contenedorCantidad) || 0,
+        embalajeM3: embalajeM3 === "" ? null : Number(embalajeM3) || 0,
         stockDisponible: stockDisponible === "" ? null : Number(stockDisponible) || 0,
         stockMinimo: stockMinimo === "" ? null : Number(stockMinimo) || 0,
         foto, fotoExterior, especsFicha, noDisponible, fichaTecnicaNombre,
@@ -12446,6 +12451,9 @@ function ProductoForm({ producto, defaults, matrizCostos, productos, onSave }) {
           <TextInput type="number" value={contenedorCantidad} onChange={(e) => setContenedorCantidad(e.target.value)} />
         </Field>
       </div>
+      <Field label="Volumen de embalaje (m3) — respaldo si falta la Cantidad por contenedor">
+        <TextInput type="number" step="0.001" value={embalajeM3} onChange={(e) => setEmbalajeM3(e.target.value)} placeholder="Ej: 0,25 (de la caja, según ficha técnica)" />
+      </Field>
       <Field label="Markup de lista propio % (vacío = el del grupo en la Matriz de costos)">
         <TextInput type="number" step="0.1" value={markupPropio} onChange={(e) => setMarkupPropio(e.target.value)} placeholder={markupListaDe({ categoriaPrincipal, subcategoria, subcategoria2 }, matrizCostos)?.pct != null ? `Grupo: ${markupListaDe({ categoriaPrincipal, subcategoria, subcategoria2 }, matrizCostos).pct}%` : "Sin markup de grupo"} />
       </Field>
@@ -22206,11 +22214,14 @@ function OrdenCompraForm({ orden, productos, matrizCostos, cotizaciones, comprom
   const productoSel = productos.find((p) => p.id === productoId);
   const pendientes = useMemo(() => resumenPendientePorProducto(cotizaciones, comprometidas), [cotizaciones, comprometidas]);
 
+  // Cantidad por contenedor (Matriz de costos) es el dato confiable; si el producto todavía no
+  // lo tiene cargado, se cae al volumen de embalaje (m3) cargado a mano desde la ficha técnica.
+  const tieneContenedorCargado = (producto) => (Number(producto?.contenedorCantidad) || 0) > 0 && (Number(matriz.contenedores?.["40HQ"]?.m3) || 0) > 0;
   const m3PorUnidad = (producto) => {
-    const cantidadContenedor = Number(producto?.contenedorCantidad) || 0;
-    const m3_40HQ = Number(matriz.contenedores?.["40HQ"]?.m3) || 0;
-    return cantidadContenedor > 0 ? m3_40HQ / cantidadContenedor : 0;
+    if (tieneContenedorCargado(producto)) return (Number(matriz.contenedores["40HQ"].m3) || 0) / Number(producto.contenedorCantidad);
+    return Number(producto?.embalajeM3) || 0;
   };
+  const m3OrigenDe = (producto) => (tieneContenedorCargado(producto) ? "contenedor" : (Number(producto?.embalajeM3) || 0) > 0 ? "embalaje" : null);
 
   const agregarLinea = () => {
     if (!productoSel) {
@@ -22222,7 +22233,8 @@ function OrdenCompraForm({ orden, productos, matrizCostos, cotizaciones, comprom
     const costoOrigenUnit = Number(productoSel.costoOrigen) || 0;
     setLineas([...lineas, {
       productoId: productoSel.id, codigo: productoSel.nombre, descripcion: productoSel.descripcion,
-      cantidad, m3Unit, m3Total: m3Unit * cantidad, costoOrigenUnit, montoCompra: costoOrigenUnit * cantidad,
+      cantidad, m3Unit, m3Total: m3Unit * cantidad, m3Origen: m3OrigenDe(productoSel),
+      costoOrigenUnit, montoCompra: costoOrigenUnit * cantidad,
     }]);
     setProductoId("");
     setCantidadNueva(1);
@@ -22281,7 +22293,10 @@ function OrdenCompraForm({ orden, productos, matrizCostos, cotizaciones, comprom
           <>
             <Field label="Cantidad"><TextInput type="number" min="1" value={cantidadNueva} onChange={(e) => setCantidadNueva(e.target.value)} /></Field>
             {m3PorUnidad(productoSel) === 0 && (
-              <p className="text-xs mb-2" style={{ color: "#B45309" }}>Este producto no tiene "Cantidad por contenedor" cargada — no se puede calcular su m3.</p>
+              <p className="text-xs mb-2" style={{ color: "#B45309" }}>Este producto no tiene "Cantidad por contenedor" ni "Volumen de embalaje" cargados — no se puede calcular su m3.</p>
+            )}
+            {m3OrigenDe(productoSel) === "embalaje" && (
+              <p className="text-xs mb-2" style={{ color: "#B45309" }}>Usando el volumen de embalaje cargado a mano (no hay "Cantidad por contenedor" todavía) — dato de respaldo, menos confiable.</p>
             )}
             {(Number(productoSel.costoOrigen) || 0) === 0 && (
               <p className="text-xs mb-2" style={{ color: "#B45309" }}>Este producto no tiene "Costo de origen" cargado — no se puede calcular su monto de compra.</p>
@@ -22304,7 +22319,9 @@ function OrdenCompraForm({ orden, productos, matrizCostos, cotizaciones, comprom
                     onChange={(e) => actualizarCantidad(i, e.target.value)}
                     className="border rounded px-1 py-0.5 text-xs" style={{ width: 44, borderColor: BORDER }}
                   />
-                  <span style={{ color: MUTED }}>× {fmtN(l.m3Unit, 3)} m3 = {fmtN(l.m3Total)} m3 · {usd(l.montoCompra)}</span>
+                  <span style={{ color: MUTED }}>
+                    × {fmtN(l.m3Unit, 3)} m3 = {fmtN(l.m3Total)} m3{l.m3Origen === "embalaje" ? " (por embalaje)" : ""} · {usd(l.montoCompra)}
+                  </span>
                 </div>
               </div>
               <button onClick={() => quitarLinea(i)} className="shrink-0"><X size={13} style={{ color: MUTED }} /></button>

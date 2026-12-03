@@ -4240,6 +4240,38 @@ export default function App() {
     updateTransito(envio.id, { repuestos: (envio.repuestos || []).filter((r) => r.id !== repuestoId) });
   };
 
+  // Fábricas / Proforma Invoice de un envío (ver totalAdelantoFacturas/totalSaldoFacturas) —
+  // cuando el contenedor se comparte entre 2 o más fábricas, cada una tiene su propia fila con
+  // su propio adelanto y saldo. adelantoFabrica/pagoFinalFabrica del envío (los que ya usan
+  // costoTotalEnvio y el cronograma) se recalculan solos como la suma de todas las filas.
+  const recalcularTotalesFabrica = (facturasFabrica) => ({
+    adelantoFabrica: totalAdelantoFacturas(facturasFabrica),
+    pagoFinalFabrica: totalSaldoFacturas(facturasFabrica),
+  });
+  const agregarFacturaFabricaTransito = (envio, factura) => {
+    const facturasFabrica = [...(envio.facturasFabrica || []), { id: randId(), ...factura }];
+    updateTransito(envio.id, { facturasFabrica, ...recalcularTotalesFabrica(facturasFabrica) });
+  };
+  const editarFacturaFabricaTransito = (envio, facturaId, patch) => {
+    const facturasFabrica = (envio.facturasFabrica || []).map((f) => (f.id === facturaId ? { ...f, ...patch } : f));
+    updateTransito(envio.id, { facturasFabrica, ...recalcularTotalesFabrica(facturasFabrica) });
+  };
+  const quitarFacturaFabricaTransito = (envio, facturaId) => {
+    const facturasFabrica = (envio.facturasFabrica || []).filter((f) => f.id !== facturaId);
+    updateTransito(envio.id, { facturasFabrica, ...recalcularTotalesFabrica(facturasFabrica) });
+  };
+  // Comprobante de adelanto o saldo de UNA fábrica puntual (campo: "adelanto" | "saldo") — mismo
+  // patrón que subirComprobanteTransito, pero bajo la ruta de esa factura en vez de la etapa.
+  const subirComprobanteFacturaFabricaTransito = async (envio, facturaId, campo, file) => {
+    const path = `transito/${envio.id}/factura-${facturaId}-${campo}/${Date.now()}_${file.name}`;
+    const archivoRef = storageRef(storage, path);
+    await uploadBytes(archivoRef, file);
+    const url = await getDownloadURL(archivoRef);
+    editarFacturaFabricaTransito(envio, facturaId, {
+      [`${campo}ComprobanteUrl`]: url, [`${campo}ComprobanteNombre`]: file.name,
+    });
+  };
+
   // Llegada de un envío completo: libera todas sus líneas a Stock vendible de una (un equipo
   // por línea, mismo patrón que derivarPlaya) y, si se pide, convierte cada compromiso que
   // tenía cada línea en una Venta comprometida real sobre el equipo recién creado — el
@@ -5684,6 +5716,10 @@ export default function App() {
             onQuitarRepuesto={(t, repuestoId) => quitarRepuestoTransito(t, repuestoId)}
             onGuardarEtapa={guardarEtapaCronograma}
             onSubirComprobante={subirComprobanteTransito}
+            onAgregarFactura={(t) => agregarFacturaFabricaTransito(t, { fabrica: "", piNumero: "", montoTotal: 0, adelantoMonto: 0, saldoMonto: 0 })}
+            onEditarFactura={editarFacturaFabricaTransito}
+            onQuitarFactura={quitarFacturaFabricaTransito}
+            onSubirComprobanteFactura={subirComprobanteFacturaFabricaTransito}
           />
         )}
 
@@ -7521,6 +7557,19 @@ const CONCEPTOS_LOGISTICA_TRANSITO = CONCEPTOS_COSTO_TRANSITO.filter(
 
 function costoTotalEnvio(t) {
   return CONCEPTOS_COSTO_TRANSITO.reduce((acc, c) => acc + (Number(t[c.key]) || 0), 0);
+}
+
+// Un mismo envío puede compartir contenedor entre 2 o más fábricas (cada una con su propia
+// Proforma Invoice) — "facturasFabrica" guarda una fila por fábrica con su adelanto y saldo como
+// cuentas paralelas. El adelanto/pago final del envío (los que usan costoTotalEnvio, el
+// cronograma y los reportes) se recalculan como la suma de todas las filas — ver
+// recalcularTotalesFabrica más abajo — así el resto de la app sigue leyendo un solo número sin
+// tener que enterarse de cuántas fábricas hay detrás.
+function totalAdelantoFacturas(facturas) {
+  return (facturas || []).reduce((acc, f) => acc + (Number(f.adelantoMonto) || 0), 0);
+}
+function totalSaldoFacturas(facturas) {
+  return (facturas || []).reduce((acc, f) => acc + (Number(f.saldoMonto) || 0), 0);
 }
 
 // Costos de tránsito sumados por concepto entre todos los envíos, más el total general.
@@ -24138,6 +24187,134 @@ function ReclamosView({ reclamos, query, onQuery, onNew, onResolver, onReinstala
 }
 
 // Una fila expandible del cronograma de un envío (ver ETAPAS_CRONOGRAMA_TRANSITO) — plegada
+// Una fila por fábrica cuando un envío comparte contenedor entre 2 o más (ver
+// agregarFacturaFabricaTransito) — nombre de fábrica, N° de PI, monto total y sus dos cuentas
+// paralelas (adelanto y saldo), cada una con fecha y comprobante propio subido a Storage.
+function FacturaFabricaRow({ factura, onGuardar, onSubirComprobante, onQuitar }) {
+  const [abierto, setAbierto] = useState(!factura.fabrica && !factura.piNumero);
+  const [fabrica, setFabrica] = useState(factura.fabrica || "");
+  const [piNumero, setPiNumero] = useState(factura.piNumero || "");
+  const [montoTotal, setMontoTotal] = useState(factura.montoTotal ?? "");
+  const [adelantoMonto, setAdelantoMonto] = useState(factura.adelantoMonto ?? "");
+  const [adelantoFecha, setAdelantoFecha] = useState(factura.adelantoFecha || "");
+  const [saldoMonto, setSaldoMonto] = useState(factura.saldoMonto ?? "");
+  const [saldoFecha, setSaldoFecha] = useState(factura.saldoFecha || "");
+  const [notas, setNotas] = useState(factura.notas || "");
+  const [subiendo, setSubiendo] = useState("");
+  const [error, setError] = useState("");
+  const adelantoFileRef = useRef(null);
+  const saldoFileRef = useRef(null);
+
+  const abrir = () => {
+    setFabrica(factura.fabrica || "");
+    setPiNumero(factura.piNumero || "");
+    setMontoTotal(factura.montoTotal ?? "");
+    setAdelantoMonto(factura.adelantoMonto ?? "");
+    setAdelantoFecha(factura.adelantoFecha || "");
+    setSaldoMonto(factura.saldoMonto ?? "");
+    setSaldoFecha(factura.saldoFecha || "");
+    setNotas(factura.notas || "");
+    setAbierto(true);
+  };
+  const confirmar = () => {
+    onGuardar({
+      fabrica, piNumero,
+      montoTotal: Number(montoTotal) || 0,
+      adelantoMonto: Number(adelantoMonto) || 0, adelantoFecha,
+      saldoMonto: Number(saldoMonto) || 0, saldoFecha,
+      notas,
+    });
+    setAbierto(false);
+  };
+  const handleFile = async (campo, file) => {
+    if (!file) return;
+    setSubiendo(campo);
+    setError("");
+    try {
+      await onSubirComprobante(campo, file);
+    } catch (err) {
+      setError(`No se pudo subir el comprobante: ${err?.message || err}`);
+    } finally {
+      setSubiendo("");
+    }
+  };
+
+  return (
+    <div className="rounded-md px-2.5 py-2" style={{ backgroundColor: "#FAFAFB", border: `0.5px solid ${BORDER}` }}>
+      <div className="flex items-center justify-between gap-2 cursor-pointer" onClick={() => (abierto ? setAbierto(false) : abrir())}>
+        <div className="min-w-0">
+          <p className="text-xs font-medium truncate" style={{ color: INK }}>
+            {factura.fabrica || "Fábrica sin nombre"}{factura.piNumero ? ` — ${factura.piNumero}` : ""}
+          </p>
+          <p className="text-[11px] truncate" style={{ color: MUTED }}>
+            Total U$S {(Number(factura.montoTotal) || 0).toLocaleString("es-PY")} · Adelanto U$S {(Number(factura.adelantoMonto) || 0).toLocaleString("es-PY")} · Saldo U$S {(Number(factura.saldoMonto) || 0).toLocaleString("es-PY")}
+          </p>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button onClick={(e) => { e.stopPropagation(); onQuitar(); }} title="Quitar fábrica"><X size={13} style={{ color: MUTED }} /></button>
+          {abierto ? <ChevronUp size={13} style={{ color: MUTED }} /> : <ChevronDown size={13} style={{ color: MUTED }} />}
+        </div>
+      </div>
+      {abierto && (
+        <div className="mt-2 pt-2" style={{ borderTop: `0.5px solid ${BORDER}` }} onClick={(e) => e.stopPropagation()}>
+          <div className="flex gap-2">
+            <Field label="Fábrica"><TextInput value={fabrica} onChange={(e) => setFabrica(e.target.value)} placeholder="Ej: Midea" /></Field>
+            <Field label="N° de Proforma Invoice"><TextInput value={piNumero} onChange={(e) => setPiNumero(e.target.value)} placeholder="Ej: PI-WTW-261203" /></Field>
+          </div>
+          <Field label="Monto total de la PI U$S"><TextInput type="number" value={montoTotal} onChange={(e) => setMontoTotal(e.target.value)} /></Field>
+
+          <p className="text-xs font-semibold mt-1 mb-1" style={{ color: ACCENT }}>Adelanto a esta fábrica</p>
+          <div className="flex gap-2">
+            <Field label="Monto U$S"><TextInput type="number" value={adelantoMonto} onChange={(e) => setAdelantoMonto(e.target.value)} /></Field>
+            <Field label="Fecha"><TextInput type="date" value={adelantoFecha} onChange={(e) => setAdelantoFecha(e.target.value)} /></Field>
+          </div>
+          <div className="flex items-center gap-2 mb-2 flex-wrap">
+            <input
+              ref={adelantoFileRef} type="file" accept=".pdf,.jpg,.jpeg,.png" className="hidden"
+              onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; handleFile("adelanto", file); }}
+            />
+            <SecondaryButton onClick={() => adelantoFileRef.current?.click()} disabled={subiendo === "adelanto"}>
+              <Upload size={13} /> {subiendo === "adelanto" ? "Subiendo..." : "Subir PI / comprobante de adelanto"}
+            </SecondaryButton>
+            {factura.adelantoComprobanteNombre && (
+              <a href={factura.adelantoComprobanteUrl} target="_blank" rel="noreferrer" className="text-xs underline truncate" style={{ color: ACCENT }}>
+                {factura.adelantoComprobanteNombre}
+              </a>
+            )}
+          </div>
+
+          <p className="text-xs font-semibold mb-1" style={{ color: ACCENT }}>Saldo a esta fábrica</p>
+          <div className="flex gap-2">
+            <Field label="Monto U$S"><TextInput type="number" value={saldoMonto} onChange={(e) => setSaldoMonto(e.target.value)} /></Field>
+            <Field label="Fecha"><TextInput type="date" value={saldoFecha} onChange={(e) => setSaldoFecha(e.target.value)} /></Field>
+          </div>
+          <div className="flex items-center gap-2 mb-2 flex-wrap">
+            <input
+              ref={saldoFileRef} type="file" accept=".pdf,.jpg,.jpeg,.png" className="hidden"
+              onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; handleFile("saldo", file); }}
+            />
+            <SecondaryButton onClick={() => saldoFileRef.current?.click()} disabled={subiendo === "saldo"}>
+              <Upload size={13} /> {subiendo === "saldo" ? "Subiendo..." : "Subir comprobante de saldo"}
+            </SecondaryButton>
+            {factura.saldoComprobanteNombre && (
+              <a href={factura.saldoComprobanteUrl} target="_blank" rel="noreferrer" className="text-xs underline truncate" style={{ color: ACCENT }}>
+                {factura.saldoComprobanteNombre}
+              </a>
+            )}
+          </div>
+
+          <Field label="Nota"><TextInput value={notas} onChange={(e) => setNotas(e.target.value)} placeholder="Opcional" /></Field>
+          {error && <p className="text-xs mb-2" style={{ color: "#B91C1C" }}>{error}</p>}
+          <div className="flex gap-2">
+            <PrimaryButton onClick={confirmar}>Guardar</PrimaryButton>
+            <SecondaryButton onClick={() => setAbierto(false)}>Cancelar</SecondaryButton>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // muestra el estado (hecho/por vencer/vencido/siguiente paso); al abrirla se edita fecha
 // estimada/real, el tilde de "Hecho", una nota libre, el checklist de documentos (solo la etapa
 // de documentación) y se puede subir el comprobante correspondiente a Firebase Storage.
@@ -24276,7 +24453,7 @@ function EtapaCronogramaRow({ etapa, entrada, monto, esProxima, onGuardar, onSub
   );
 }
 
-function TransitoView({ transito, productos, query, onQuery, onNew, onEdit, onDelete, onComprometer, onQuitarCompromiso, onDarLlegada, onAgregarRepuesto, onQuitarRepuesto, onGuardarEtapa, onSubirComprobante }) {
+function TransitoView({ transito, productos, query, onQuery, onNew, onEdit, onDelete, onComprometer, onQuitarCompromiso, onDarLlegada, onAgregarRepuesto, onQuitarRepuesto, onGuardarEtapa, onSubirComprobante, onAgregarFactura, onEditarFactura, onQuitarFactura, onSubirComprobanteFactura }) {
   const enCamino = transito.filter((t) => t.estado !== "Llegado");
   const totalUnidades = enCamino.reduce((acc, t) => acc + sumCantidad(t.lineas || []), 0);
   const totalCosto = enCamino.reduce((acc, t) => acc + costoTotalEnvio(t), 0);
@@ -24432,6 +24609,39 @@ function TransitoView({ transito, productos, query, onQuery, onNew, onEdit, onDe
                   })}
                 </div>
                 <div className="mt-2.5">
+                  <div className="flex items-center gap-1 mb-1.5">
+                    <p className="text-xs font-semibold" style={{ color: ACCENT }}>Fábricas y Proforma Invoice</p>
+                    <InfoTip>
+                      <p>Cuando este envío comparte contenedor entre 2 o más fábricas, cada una tiene su propia Proforma Invoice con su propio adelanto y saldo — cargá una fila por fábrica, con su comprobante de adelanto (ej. la PI) y, más adelante, el de saldo.</p>
+                      <p>El "Adelanto a fábrica" y el "Saldo a fábrica" del cronograma de abajo se recalculan solos como la suma de todas las filas, así los costos totales del envío nunca duplican ni ignoran una fábrica.</p>
+                    </InfoTip>
+                  </div>
+                  {!llegado && (
+                    <button
+                      onClick={() => onAgregarFactura(t)}
+                      className="text-xs px-1.5 py-0.5 rounded mb-1.5"
+                      style={{ backgroundColor: ACCENT_LIGHT, color: ACCENT }}
+                    >
+                      + Agregar fábrica / PI
+                    </button>
+                  )}
+                  {(t.facturasFabrica || []).length === 0 ? (
+                    <p className="text-xs mb-1.5" style={{ color: MUTED }}>Todavía no se cargó ninguna fábrica — el Adelanto/Saldo de abajo se completan a mano mientras sea una sola.</p>
+                  ) : (
+                    <div className="space-y-1.5 mb-1.5">
+                      {t.facturasFabrica.map((f) => (
+                        <FacturaFabricaRow
+                          key={f.id}
+                          factura={f}
+                          onGuardar={(patch) => onEditarFactura(t, f.id, patch)}
+                          onSubirComprobante={(campo, file) => onSubirComprobanteFactura(t, f.id, campo, file)}
+                          onQuitar={() => onQuitarFactura(t, f.id)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="mt-2.5">
                   <p className="text-xs font-semibold mb-1.5" style={{ color: ACCENT }}>Cronograma de pagos y documentación</p>
                   <div className="space-y-1.5">
                     {(() => {
@@ -24558,6 +24768,11 @@ function TransitoForm({ envio, productos, onSave }) {
   };
   const quitarLinea = (idx) => setLineas(lineas.filter((_, i) => i !== idx));
 
+  // Si ya hay fábricas/PI cargadas (ver Fábricas y Proforma Invoice en TransitoView), el adelanto
+  // y el pago final ya no se tipean acá — se recalculan solos como la suma de esas filas, para
+  // que no se puedan pisar por accidente al guardar este formulario.
+  const tieneFacturas = (envio?.facturasFabrica || []).length > 0;
+
   const costoTotal = [adelantoFabrica, pagoFinalFabrica, representanteChina, flete, comisionFlete, comisionShiny, despacho, seguro, montacargas]
     .reduce((acc, v) => acc + (Number(v) || 0), 0);
 
@@ -24568,8 +24783,8 @@ function TransitoForm({ envio, productos, onSave }) {
     }
     onSave({
       contenedor, fechaEstimadaLlegada, notas, lineas,
-      adelantoFabrica: Number(adelantoFabrica) || 0,
-      pagoFinalFabrica: Number(pagoFinalFabrica) || 0,
+      adelantoFabrica: tieneFacturas ? (Number(envio.adelantoFabrica) || 0) : (Number(adelantoFabrica) || 0),
+      pagoFinalFabrica: tieneFacturas ? (Number(envio.pagoFinalFabrica) || 0) : (Number(pagoFinalFabrica) || 0),
       representanteChina: Number(representanteChina) || 0,
       flete: Number(flete) || 0,
       comisionFlete: Number(comisionFlete) || 0,
@@ -24620,9 +24835,18 @@ function TransitoForm({ envio, productos, onSave }) {
       )}
 
       <p className="text-base font-bold mt-4 mb-2" style={{ color: ACCENT }}>Costos del envío (compartidos entre todos los modelos)</p>
+      {tieneFacturas && (
+        <p className="text-xs mb-2 px-2.5 py-2 rounded" style={{ backgroundColor: "#FDF1E0", color: "#92400E" }}>
+          Este envío ya tiene fábricas/PI cargadas abajo (en "Fábricas y Proforma Invoice") — el adelanto y el pago final se calculan solos como la suma de esas filas, no se editan acá.
+        </p>
+      )}
       <div className="flex gap-2">
-        <Field label="Adelanto a fábrica U$S"><TextInput type="number" value={adelantoFabrica} onChange={(e) => setAdelantoFabrica(e.target.value)} placeholder="Opcional" /></Field>
-        <Field label="Pago final a fábrica U$S"><TextInput type="number" value={pagoFinalFabrica} onChange={(e) => setPagoFinalFabrica(e.target.value)} placeholder="Opcional" /></Field>
+        <Field label="Adelanto a fábrica U$S">
+          <TextInput type="number" value={tieneFacturas ? (Number(envio.adelantoFabrica) || 0) : adelantoFabrica} onChange={(e) => setAdelantoFabrica(e.target.value)} placeholder="Opcional" disabled={tieneFacturas} />
+        </Field>
+        <Field label="Pago final a fábrica U$S">
+          <TextInput type="number" value={tieneFacturas ? (Number(envio.pagoFinalFabrica) || 0) : pagoFinalFabrica} onChange={(e) => setPagoFinalFabrica(e.target.value)} placeholder="Opcional" disabled={tieneFacturas} />
+        </Field>
       </div>
       <Field label="Representante en China U$S"><TextInput type="number" value={representanteChina} onChange={(e) => setRepresentanteChina(e.target.value)} placeholder="Opcional" /></Field>
       <div className="flex gap-2">

@@ -1130,6 +1130,27 @@ function contenedores40HQDe(m3Total, contenedores) {
   return m3Total / cap;
 }
 
+// Desglose en contenedores enteros + el parcial: cuántos 40HQ quedan completamente llenos y,
+// del contenedor parcial, cuánto queda ocupado y cuánto libre — para mostrar "contenedor 1
+// completo, contenedor 2: X ocupados / Y libres" en vez de solo una cifra fraccionaria.
+function desgloseContenedores40HQDe(m3Total, contenedores) {
+  const cap = Number(contenedores?.["40HQ"]?.m3) || 0;
+  if (cap <= 0 || !(m3Total > 0)) return null;
+  const llenos = Math.floor(m3Total / cap + 1e-9);
+  let ocupado = m3Total - llenos * cap;
+  if (ocupado < 1e-9) ocupado = 0;
+  const libre = ocupado > 0 ? cap - ocupado : 0;
+  return { llenos, ocupado, libre, cap };
+}
+
+function textoDesgloseContenedores40HQ(d) {
+  if (!d) return "";
+  const partes = [];
+  if (d.llenos > 0) partes.push(`${d.llenos} ${d.llenos === 1 ? "contenedor completo" : "contenedores completos"}`);
+  if (d.ocupado > 0) partes.push(`contenedor ${d.llenos + 1}: ${fmtN(d.ocupado)} m3 ocupados · ${fmtN(d.libre)} m3 libres`);
+  return partes.length > 0 ? partes.join(" + ") : "0 contenedores";
+}
+
 // Rentabilidad de una cotización: por cada línea, cruza el precio YA NEGOCIADO contra el costo
 // cargado en el catálogo (puesto en PY si está, si no origen) — el descuento general, si tiene,
 // se prorratea proporcional a todos los productos (nunca se resta aparte de uno solo).
@@ -22303,6 +22324,7 @@ function OrdenCompraForm({ orden, productos, matrizCostos, cotizaciones, comprom
   const montoCompraTotal = lineas.reduce((acc, l) => acc + (Number(l.montoCompra) || 0), 0);
   const contenedoresSugeridos = useMemo(() => sugerirContenedores(m3TotalPedido, matriz.contenedores), [m3TotalPedido, matriz]);
   const contenedores40HQ = useMemo(() => contenedores40HQDe(m3TotalPedido, matriz.contenedores), [m3TotalPedido, matriz]);
+  const desgloseContenedores40HQ = useMemo(() => desgloseContenedores40HQDe(m3TotalPedido, matriz.contenedores), [m3TotalPedido, matriz]);
   const adelantoMonto = montoCompraTotal * (Number(adelantoPct) || 0) / 100;
   const saldoMonto = montoCompraTotal - adelantoMonto;
 
@@ -22387,9 +22409,9 @@ function OrdenCompraForm({ orden, productos, matrizCostos, cotizaciones, comprom
         </div>
       )}
 
-      {contenedores40HQ != null && (
+      {desgloseContenedores40HQ != null && (
         <div className="mb-4 px-3 py-2 rounded-lg text-sm" style={{ backgroundColor: "#FDF1E0", color: "#92400E" }}>
-          ≈ {fmtN(contenedores40HQ, 2)} contenedores de 40HQ ({fmtN(m3TotalPedido)} m3 ÷ {fmtN(Number(matriz.contenedores?.["40HQ"]?.m3) || 0)} m3 c/u)
+          {textoDesgloseContenedores40HQ(desgloseContenedores40HQ)} ({fmtN(desgloseContenedores40HQ.cap)} m3 c/u contenedor)
         </div>
       )}
 
@@ -22430,7 +22452,7 @@ function OrdenCompraCard({ orden, matrizCostos, onEdit, onDelete, onUpdate, onDe
   const [abierto, setAbierto] = useState(false);
   const badge = ESTADO_ORDEN_COMPRA_BADGE[orden.estado] || ESTADO_ORDEN_COMPRA_BADGE.Borrador;
   const matriz = matrizCostos || MATRIZ_COSTOS_DEFAULT;
-  const contenedores40HQ = contenedores40HQDe(orden.m3TotalPedido || 0, matriz.contenedores);
+  const desgloseContenedores40HQ = desgloseContenedores40HQDe(orden.m3TotalPedido || 0, matriz.contenedores);
   const cap40HQ = Number(matriz.contenedores?.["40HQ"]?.m3) || 0;
   const saldoMonto = (Number(orden.montoCompraTotal) || 0) - (Number(orden.adelantoMonto) || 0);
   const lineas = orden.lineas || [];
@@ -22454,9 +22476,9 @@ function OrdenCompraCard({ orden, matrizCostos, onEdit, onDelete, onUpdate, onDe
           {orden.adelantoPct > 0 && <span style={{ color: MUTED }}> · adelanto {orden.adelantoPct}% ({usd(orden.adelantoMonto)})</span>}
         </p>
       )}
-      {contenedores40HQ != null && (
+      {desgloseContenedores40HQ != null && (
         <p className="text-xs mt-1.5" style={{ color: MUTED }}>
-          ≈ {fmtN(contenedores40HQ, 2)} contenedores de 40HQ
+          {textoDesgloseContenedores40HQ(desgloseContenedores40HQ)}
         </p>
       )}
 
@@ -22506,8 +22528,8 @@ function OrdenCompraCard({ orden, matrizCostos, onEdit, onDelete, onUpdate, onDe
             )}
             <div className="px-3 py-2.5 text-xs border-t" style={{ borderColor: BORDER, backgroundColor: "#F7F8FA" }}>
               <div className="flex justify-between"><span style={{ color: MUTED }}>Total volumen</span><span className="font-semibold" style={{ color: INK }}>{fmtN(orden.m3TotalPedido || 0)} m3</span></div>
-              {contenedores40HQ != null && (
-                <div className="flex justify-between mt-0.5"><span style={{ color: MUTED }}>≈ contenedores de 40HQ ({fmtN(cap40HQ)} m3 c/u)</span><span className="font-semibold" style={{ color: INK }}>{fmtN(contenedores40HQ, 2)}</span></div>
+              {desgloseContenedores40HQ != null && (
+                <div className="flex justify-between mt-0.5 gap-3"><span style={{ color: MUTED }}>Contenedores de 40HQ ({fmtN(cap40HQ)} m3 c/u)</span><span className="font-semibold text-right" style={{ color: INK }}>{textoDesgloseContenedores40HQ(desgloseContenedores40HQ)}</span></div>
               )}
               <div className="flex justify-between mt-1.5 pt-1.5 border-t" style={{ borderColor: BORDER }}>
                 <span className="font-semibold" style={{ color: INK }}>Total monto de compra</span>

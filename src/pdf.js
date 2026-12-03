@@ -3055,12 +3055,19 @@ export async function generateOrdenCompraPdf(orden, matrizCostos) {
   const m3TotalPedido = Number(orden.m3TotalPedido) || lineas.reduce((acc, l) => acc + (Number(l.m3Total) || 0), 0);
   const montoCompraTotal = Number(orden.montoCompraTotal) || lineas.reduce((acc, l) => acc + (Number(l.montoCompra) || 0), 0);
   const cap40HQ = Number(matrizCostos?.contenedores?.["40HQ"]?.m3) || 76.40;
-  const contenedores40HQ = cap40HQ > 0 && m3TotalPedido > 0 ? m3TotalPedido / cap40HQ : null;
+  const contenedoresLlenos = cap40HQ > 0 && m3TotalPedido > 0 ? Math.floor(m3TotalPedido / cap40HQ + 1e-9) : 0;
+  let contenedorOcupado = cap40HQ > 0 ? m3TotalPedido - contenedoresLlenos * cap40HQ : 0;
+  if (contenedorOcupado < 1e-9) contenedorOcupado = 0;
+  const contenedorLibre = contenedorOcupado > 0 ? cap40HQ - contenedorOcupado : 0;
+  const hayDesgloseContenedores = cap40HQ > 0 && m3TotalPedido > 0;
+  const partesContenedores = [];
+  if (contenedoresLlenos > 0) partesContenedores.push(`${contenedoresLlenos} ${contenedoresLlenos === 1 ? "contenedor completo" : "contenedores completos"}`);
+  if (contenedorOcupado > 0) partesContenedores.push(`Contenedor ${contenedoresLlenos + 1}: ${fmtDecPdf(contenedorOcupado, 2)} m3 ocupados, ${fmtDecPdf(contenedorLibre, 2)} m3 libres`);
   const adelantoPct = Number(orden.adelantoPct) || 0;
   const adelantoMonto = Number(orden.adelantoMonto) || (montoCompraTotal * adelantoPct / 100);
   const saldoMonto = montoCompraTotal - adelantoMonto;
 
-  ensureSpace(110);
+  ensureSpace(150);
   y -= 10;
   const totalesX = AC_MARGIN + AC_CONTENT_W - 260;
   const filaTotal = (label, valor, opts = {}) => {
@@ -3070,7 +3077,12 @@ export async function generateOrdenCompraPdf(orden, matrizCostos) {
   };
   rect(totalesX - 10, y + 3, AC_CONTENT_W - (totalesX - AC_MARGIN - 10), 1, { fill: BORDER });
   filaTotal("Total volumen", `${fmtDecPdf(m3TotalPedido, 2)} m3`);
-  if (contenedores40HQ != null) filaTotal(`Contenedores de 40HQ, aprox. (${fmtDecPdf(cap40HQ, 2)} m3 c/u)`, fmtDecPdf(contenedores40HQ, 2), { muted: true });
+  if (hayDesgloseContenedores) {
+    text(`Contenedores de 40HQ (${fmtDecPdf(cap40HQ, 2)} m3 c/u)`, totalesX, y, { size: 8.5, color: ACCENT });
+    y -= 11;
+    partesContenedores.forEach((p) => { textRight(p, AC_MARGIN + AC_CONTENT_W, y, { size: 8, bold: true }); y -= 11; });
+    y -= 2;
+  }
   filaTotal("Total monto de compra", `U$S ${fmtNum(montoCompraTotal)}`, { bold: true });
   if (adelantoPct > 0) {
     filaTotal(`Adelanto a fábrica (${adelantoPct}%)`, `U$S ${fmtNum(adelantoMonto)}`);

@@ -40,6 +40,7 @@ import {
   downloadContratoPdf, nombreArchivoContrato, downloadContratoWord, parseContratoWordDocx, ETIQUETAS_CAMPOS_CONTRATO,
   COMPANY, fmtFecha, dataUrlToBytes, gananciaAeonService,
   generateFichaTecnicaAirePdf,
+  downloadHojaConteoPdf, imprimirHojaConteoPdf,
 } from "./pdf";
 import { prepararPdfParaFirestore } from "./pdfCompress";
 
@@ -14769,7 +14770,7 @@ function ConteoCiegoRow({ item, campo, onGuardar }) {
 
 // Lista de conteo ciego, agrupada por categoría y con buscador — la usan tanto depósito (su
 // propio conteo) como admin (el suyo), cada uno contra un campo distinto del mismo ítem.
-function ListaConteoCiego({ items, productos, query, onQuery, campo, onGuardar, titulo, subtitulo }) {
+function ListaConteoCiego({ items, productos, query, onQuery, campo, onGuardar, titulo, subtitulo, onImprimirPapel, onDescargarPapel }) {
   const filtrados = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return items;
@@ -14791,9 +14792,25 @@ function ListaConteoCiego({ items, productos, query, onQuery, campo, onGuardar, 
 
   return (
     <div>
-      <div className="mb-3">
-        <h3 className="text-base font-bold" style={{ color: INK }}>{titulo}</h3>
-        <p className="text-sm mt-0.5" style={{ color: MUTED }}>{subtitulo}</p>
+      <div className="mb-3 flex items-start justify-between gap-2 flex-wrap">
+        <div>
+          <h3 className="text-base font-bold" style={{ color: INK }}>{titulo}</h3>
+          <p className="text-sm mt-0.5" style={{ color: MUTED }}>{subtitulo}</p>
+        </div>
+        {(onImprimirPapel || onDescargarPapel) && (
+          <div className="flex items-center gap-2 shrink-0">
+            {onImprimirPapel && (
+              <button type="button" onClick={onImprimirPapel} title="Imprimir hoja para contar en papel" className="text-xs px-2.5 py-1.5 rounded-md border inline-flex items-center gap-1.5" style={{ borderColor: BORDER, color: ACCENT }}>
+                <Printer size={14} /> Hoja en papel
+              </button>
+            )}
+            {onDescargarPapel && (
+              <button type="button" onClick={onDescargarPapel} title="Descargar hoja de conteo (PDF)">
+                <Download size={15} style={{ color: ACCENT }} />
+              </button>
+            )}
+          </div>
+        )}
       </div>
       <div className="mb-4 p-3 rounded-lg" style={{ backgroundColor: ACCENT_LIGHT }}>
         <div className="flex items-center justify-between text-xs font-medium mb-1.5" style={{ color: ACCENT }}>
@@ -15252,6 +15269,14 @@ function AuditoriaStockView({
     setAbriendo(false);
   };
 
+  // Hoja de conteo en papel: mismo listado que el conteo digital (código + nombre legible, por
+  // categoría), pero para imprimir y recorrer el depósito a lápiz — p.ej. varias personas
+  // contando zonas distintas a la vez, o sin un dispositivo a mano. También a ciegas: no muestra
+  // el stock del sistema.
+  const subtituloHoja = auditoriaAbierta ? `Auditoría de stock — ${tituloPeriodo(auditoriaAbierta.periodo)}` : "";
+  const imprimirHojaPapel = () => imprimirHojaConteoPdf(filasAuditoriaOrdenadas(items, productos), subtituloHoja, todayISO());
+  const descargarHojaPapel = () => downloadHojaConteoPdf(filasAuditoriaOrdenadas(items, productos), subtituloHoja, todayISO(), auditoriaAbierta?.periodo);
+
   // ---------- Depósito: solo su propio conteo ciego, atado a lo que esté abierto hoy ----------
   if (!esAdmin) {
     if (!auditoriaAbierta) {
@@ -15263,6 +15288,7 @@ function AuditoriaStockView({
         onGuardar={(codigo, campo, valor) => onGuardarConteo(auditoriaAbierta.id, codigo, campo, valor)}
         titulo={`Auditoría de stock — ${tituloPeriodo(auditoriaAbierta.periodo)}`}
         subtitulo="Contá lo que hay físicamente para cada código y cargalo acá — se guarda solo al salir del campo. No te mostramos lo que dice el sistema a propósito: así tu conteo es independiente de verdad, no una copia."
+        onImprimirPapel={imprimirHojaPapel} onDescargarPapel={descargarHojaPapel}
       />
     );
   }
@@ -15316,6 +15342,7 @@ function AuditoriaStockView({
             onGuardar={(codigo, campo, valor) => onGuardarConteo(auditoriaAbierta.id, codigo, campo, valor)}
             titulo={`Tu conteo — ${tituloPeriodo(auditoriaAbierta.periodo)}`}
             subtitulo="Este conteo es tuyo y va a ciegas, igual que el de depósito — ni vos ves el del sistema acá, ni depósito ve el tuyo. Se cruzan los tres en Revisión."
+            onImprimirPapel={imprimirHojaPapel} onDescargarPapel={descargarHojaPapel}
           />
         )
       )}

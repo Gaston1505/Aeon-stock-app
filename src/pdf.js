@@ -4326,3 +4326,123 @@ export async function downloadListaPdf(titulo, columnas, filas, fecha, prefijoAr
   const bytes = await generateListaPdf(titulo, columnas, filas, fecha, opts);
   downloadBlob(bytes, nombreArchivoLista(prefijoArchivo, fecha), "application/pdf");
 }
+
+// ---------- Hoja de conteo de stock (papel y lápiz) ----------
+// Pensada para imprimir y llevar al depósito: código + nombre legible del producto, y una celda
+// bien grande en blanco para anotar la cantidad a mano — sin mostrar lo que dice el sistema, mismo
+// criterio "a ciegas" que el conteo digital de Auditoría de stock. Apaisada (más ancho) para que
+// las celdas de Cantidad y Observaciones tengan lugar de sobra para escribir con lápiz.
+export async function generateHojaConteoPdf(filas, subtitulo, fecha) {
+  const pageW = PAGE_H, pageH = PAGE_W;
+  const contentW = pageW - MARGIN * 2;
+
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+  const base = import.meta.env.BASE_URL;
+  const logoBytes = await fetchBytes(`${base}aeon-logo.jpg`);
+  const logoImg = logoBytes ? await pdf.embedJpg(logoBytes) : null;
+
+  const COL_CODIGO = 95, COL_CANTIDAD = 110, COL_OBS = 125;
+  const COL_PRODUCTO = contentW - COL_CODIGO - COL_CANTIDAD - COL_OBS;
+  const ROW_H = 26;
+  const COLS = [["Código", COL_CODIGO], ["Producto", COL_PRODUCTO], ["Cantidad contada", COL_CANTIDAD], ["Observaciones", COL_OBS]];
+
+  let page, y;
+  function text(t, x, yy, opts = {}) {
+    page.drawText(String(t ?? ""), { x, y: yy, size: opts.size || 9, font: opts.bold ? bold : font, color: opts.color || INK });
+  }
+  function textoAjustado(t, maxWidth, size) {
+    const str = String(t ?? "");
+    if (font.widthOfTextAtSize(str, size) <= maxWidth) return str;
+    let s = str;
+    while (s.length > 1 && font.widthOfTextAtSize(`${s}…`, size) > maxWidth) s = s.slice(0, -1);
+    return `${s}…`;
+  }
+  function rect(x, yy, w, h, opts = {}) {
+    page.drawRectangle({ x, y: yy, width: w, height: h, color: opts.fill, borderColor: opts.border, borderWidth: opts.border ? 0.7 : 0 });
+  }
+  function drawColHeader() {
+    rect(MARGIN, y - 20, contentW, 20, { fill: ACCENT_LIGHT });
+    let cx = MARGIN;
+    COLS.forEach(([label, w]) => {
+      const lw = bold.widthOfTextAtSize(label, 8);
+      text(label, cx + w / 2 - lw / 2, y - 14, { bold: true, size: 8, color: ACCENT });
+      cx += w;
+    });
+    y -= 20;
+  }
+  function newPage(conEncabezado) {
+    page = pdf.addPage([pageW, pageH]);
+    y = pageH - MARGIN;
+    if (conEncabezado) {
+      if (logoImg) {
+        const w = 75;
+        const h = (logoImg.height / logoImg.width) * w;
+        page.drawImage(logoImg, { x: MARGIN, y: y - h, width: w, height: h });
+      }
+      text(COMPANY.razonSocial, MARGIN + 85, y - 11, { bold: true, size: 10 });
+      text("Hoja de conteo de stock", MARGIN + 85, y - 25, { size: 9, color: MUTED });
+      if (subtitulo) text(subtitulo, MARGIN + 85, y - 37, { size: 8.5, color: MUTED });
+      text("Fecha:", pageW - MARGIN - 160, y - 11, { bold: true, size: 9 });
+      text(fmtFecha(fecha), pageW - MARGIN - 115, y - 11, { size: 9 });
+      text("Contado por:", pageW - MARGIN - 160, y - 30, { bold: true, size: 9 });
+      rect(pageW - MARGIN - 85, y - 38, 85, 15, { border: BORDER });
+      y -= 52;
+    }
+    drawColHeader();
+  }
+  function ensureSpace(h) {
+    if (y - h < MARGIN) newPage(false);
+  }
+  function drawGrupoHeader(nombre) {
+    ensureSpace(16 + ROW_H);
+    rect(MARGIN, y - 16, contentW, 16, { fill: ACCENT });
+    text(nombre.toUpperCase(), MARGIN + 6, y - 11.5, { bold: true, size: 8, color: WHITE });
+    y -= 16;
+  }
+
+  newPage(true);
+
+  const grupos = new Map();
+  for (const f of filas) {
+    const key = f.categoria || "Otros";
+    if (!grupos.has(key)) grupos.set(key, []);
+    grupos.get(key).push(f);
+  }
+
+  for (const [categoria, items] of grupos) {
+    drawGrupoHeader(categoria);
+    for (const it of items) {
+      ensureSpace(ROW_H);
+      let cx = MARGIN;
+      rect(cx, y - ROW_H, COL_CODIGO, ROW_H, { border: BORDER });
+      text(textoAjustado(it.codigo, COL_CODIGO - 8, 8), cx + 4, y - ROW_H / 2 - 3, { size: 8 });
+      cx += COL_CODIGO;
+      rect(cx, y - ROW_H, COL_PRODUCTO, ROW_H, { border: BORDER });
+      text(textoAjustado(it.producto, COL_PRODUCTO - 8, 8.5), cx + 4, y - ROW_H / 2 - 3, { size: 8.5 });
+      cx += COL_PRODUCTO;
+      rect(cx, y - ROW_H, COL_CANTIDAD, ROW_H, { border: BORDER });
+      cx += COL_CANTIDAD;
+      rect(cx, y - ROW_H, COL_OBS, ROW_H, { border: BORDER });
+      y -= ROW_H;
+    }
+  }
+
+  ensureSpace(20);
+  text(`Total: ${filas.length} código(s)`, MARGIN, y - 12, { size: 8, color: MUTED });
+
+  return pdf.save();
+}
+
+export function nombreArchivoHojaConteo(periodo) {
+  return `Hoja_conteo_stock_${periodo || ""}.pdf`;
+}
+export async function downloadHojaConteoPdf(filas, subtitulo, fecha, periodo) {
+  const bytes = await generateHojaConteoPdf(filas, subtitulo, fecha);
+  downloadBlob(bytes, nombreArchivoHojaConteo(periodo), "application/pdf");
+}
+export async function imprimirHojaConteoPdf(filas, subtitulo, fecha) {
+  const bytes = await generateHojaConteoPdf(filas, subtitulo, fecha);
+  imprimirBlob(bytes, "application/pdf");
+}

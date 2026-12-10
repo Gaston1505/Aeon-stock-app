@@ -2681,6 +2681,26 @@ function downloadAuditoriaStockExcel(items, productos, periodo) {
   if (repuestos.length) XLSX.utils.book_append_sheet(wb, sheetAoaConAnchoAuto(aoa(repuestos)), "Repuestos");
   XLSX.writeFile(wb, `Auditoria_stock_${periodo}.xlsx`);
 }
+// Filas para la hoja de conteo en papel: mismo orden que el Catálogo (categoría > familia > modo
+// ON-OFF/Inverter > medida), reutilizando agruparProductosPorCategoria — a diferencia del resto de
+// las exportaciones de Auditoría (alfabético por código), acá importa que quien recorre el depósito
+// encuentre los equipos en el mismo orden en que ya los conoce del Catálogo.
+function filasHojaConteoOrdenadas(items, productos) {
+  const codigosDelConteo = new Set(items.map((i) => i.codigo));
+  const productosDelConteo = productos.filter((p) => codigosDelConteo.has(p.nombre));
+  const filas = [];
+  for (const grupo of agruparProductosPorCategoria(productosDelConteo)) {
+    for (const p of grupo.items) filas.push({ codigo: p.nombre, producto: nombreProducto(p), categoria: grupo.key });
+  }
+  // Códigos del conteo que ya no están en el catálogo (p.ej. un modelo dado de baja) — igual hay
+  // que poder contarlos, van al final sin el orden de catálogo (no tienen grupo propio).
+  const vistos = new Set(filas.map((f) => f.codigo));
+  for (const i of items) {
+    if (!vistos.has(i.codigo)) filas.push({ codigo: i.codigo, producto: "", categoria: i.categoria || "Otros" });
+  }
+  return filas;
+}
+
 // Las filas del historial no tienen los ítems cargados (serían 200+ por mes, no vale la pena
 // mantenerlos en vivo solo para que el botón de exportar esté listo) — se piden una sola vez,
 // al momento de exportar.
@@ -15274,8 +15294,8 @@ function AuditoriaStockView({
   // contando zonas distintas a la vez, o sin un dispositivo a mano. También a ciegas: no muestra
   // el stock del sistema.
   const subtituloHoja = auditoriaAbierta ? `Auditoría de stock — ${tituloPeriodo(auditoriaAbierta.periodo)}` : "";
-  const imprimirHojaPapel = () => imprimirHojaConteoPdf(filasAuditoriaOrdenadas(items, productos), subtituloHoja, todayISO());
-  const descargarHojaPapel = () => downloadHojaConteoPdf(filasAuditoriaOrdenadas(items, productos), subtituloHoja, todayISO(), auditoriaAbierta?.periodo);
+  const imprimirHojaPapel = () => imprimirHojaConteoPdf(filasHojaConteoOrdenadas(items, productos), subtituloHoja, todayISO());
+  const descargarHojaPapel = () => downloadHojaConteoPdf(filasHojaConteoOrdenadas(items, productos), subtituloHoja, todayISO(), auditoriaAbierta?.periodo);
 
   // ---------- Depósito: solo su propio conteo ciego, atado a lo que esté abierto hoy ----------
   if (!esAdmin) {

@@ -3450,6 +3450,28 @@ export default function App() {
   // el precio sugerido en ventas comprometidas y el contenido de las cotizaciones.
   const addProducto = (data) => addItem(COLLECTIONS.productos, data);
   const updateProducto = (id, data) => updateItem(COLLECTIONS.productos, id, data);
+  // Repuestos "Unidad interior"/"Unidad exterior" de un split: cuando en un reclamo falla una sola
+  // de las dos partes, depósito necesita poder darle salida y contarla por separado del equipo
+  // completo (que sigue siendo "1 equipo" indivisible en ventas/cotizaciones). Se modelan como
+  // cualquier otro repuesto (mismo patrón que ya usa Salidas/Zona de playa/Auditoría de stock:
+  // categoriaPrincipal "Repuestos", subcategoria = familia del equipo para el orden del Catálogo —
+  // ver FAMILIA_REPUESTO —, subcategoria2 = código del equipo) — nada nuevo que aprender para quien
+  // ya sabe dar salida a un repuesto. Devuelve cuántos se crearon (0 si ya estaban los dos).
+  const crearRepuestosUnidadesAire = async (producto) => {
+    const yaExiste = (sufijo) => productos.some((p) => p.nombre === `${producto.nombre}${sufijo}`);
+    const faltantes = [
+      !yaExiste("-UI") && { sufijo: "-UI", descripcion: "Unidad interior" },
+      !yaExiste("-UE") && { sufijo: "-UE", descripcion: "Unidad exterior" },
+    ].filter(Boolean);
+    for (const f of faltantes) {
+      await addProducto({
+        nombre: `${producto.nombre}${f.sufijo}`, categoriaPrincipal: "Repuestos",
+        subcategoria: "Aire Acondicionado", subcategoria2: producto.nombre,
+        descripcion: f.descripcion, stockDisponible: 0,
+      });
+    }
+    return faltantes.length;
+  };
   // Aplica de una vez los precios de lista que salen de las métricas: [{ id, precioLista, costoPy }].
   // Guarda costoPy junto con precioLista (antes solo se guardaba precioLista) — si no, el costoPy
   // guardado del producto quedaba congelado en el valor de la última vez que se editó a mano, aunque
@@ -5837,6 +5859,7 @@ export default function App() {
           defaults={nuevoProductoDefaults}
           matrizCostos={matrizCostosEfectiva}
           productos={productos}
+          onCrearRepuestosUnidades={crearRepuestosUnidadesAire}
           onSave={async (d) => {
             let id = productoEditando?.id;
             if (productoEditando) await updateProducto(productoEditando.id, d);
@@ -12365,7 +12388,7 @@ function PlayaForm({ onSave }) {
 }
 
 // ---------- Catálogo de productos ----------
-function ProductoForm({ producto, defaults, matrizCostos, productos, onSave }) {
+function ProductoForm({ producto, defaults, matrizCostos, productos, onSave, onCrearRepuestosUnidades }) {
   const [nombre, setNombre] = useState(producto?.nombre || "");
   const [categoria, setCategoria] = useState(producto?.categoria || "");
   const [categoriaPrincipal, setCategoriaPrincipal] = useState(producto?.categoriaPrincipal || defaults?.categoriaPrincipal || "");
@@ -12412,6 +12435,8 @@ function ProductoForm({ producto, defaults, matrizCostos, productos, onSave }) {
   const [avisoFicha, setAvisoFicha] = useState("");
   const [error, setError] = useState("");
   const [guardando, setGuardando] = useState(false);
+  const [creandoRepuestosUnidades, setCreandoRepuestosUnidades] = useState(false);
+  const [avisoRepuestosUnidades, setAvisoRepuestosUnidades] = useState("");
 
   // Motor de costo (ver calcularCostosProducto): con costo origen + unidades por contenedor +
   // la Matriz de costos, se deriva todo el resto — nada de esto se edita a mano acá.
@@ -12446,6 +12471,19 @@ function ProductoForm({ producto, defaults, matrizCostos, productos, onSave }) {
     () => (productos || []).filter((p) => p.fotoExterior && p.subcategoria === subcategoria && p.id !== producto?.id),
     [productos, subcategoria, producto]
   );
+  // Si ya existen los repuestos "Unidad interior"/"Unidad exterior" de este modelo (ver
+  // crearRepuestosUnidadesAire) — para no ofrecer crearlos de nuevo.
+  const repuestosUnidadesExistentes = useMemo(() => ({
+    interior: !!producto?.nombre && (productos || []).some((p) => p.nombre === `${producto.nombre}-UI`),
+    exterior: !!producto?.nombre && (productos || []).some((p) => p.nombre === `${producto.nombre}-UE`),
+  }), [productos, producto]);
+  const handleCrearRepuestosUnidades = async () => {
+    setCreandoRepuestosUnidades(true);
+    setAvisoRepuestosUnidades("");
+    const creados = await onCrearRepuestosUnidades(producto);
+    setAvisoRepuestosUnidades(creados > 0 ? `Se ${creados === 1 ? "creó" : "crearon"} ${creados} repuesto(s) nuevo(s) — ya aparecen en Catálogo y en el selector de Salidas.` : "Ya estaban creados los dos.");
+    setCreandoRepuestosUnidades(false);
+  };
 
   const handleFoto = async (e) => {
     const file = e.target.files && e.target.files[0];
@@ -12640,6 +12678,28 @@ function ProductoForm({ producto, defaults, matrizCostos, productos, onSave }) {
           ? "Se compara contra el Stock disponible de arriba."
           : "Se compara contra las unidades vendibles cargadas en Maestro de equipos con este mismo modelo — no hace falta tocar Stock disponible."}
       </p>
+
+      {categoriaPrincipal === "Aire Acondicionado" && !esRepuesto && producto?.id && (
+        <div className="mb-3 p-3 rounded-lg" style={{ backgroundColor: ACCENT_LIGHT }}>
+          <p className="text-xs mb-2" style={{ color: INK }}>
+            Repuestos de unidad interior/exterior de este modelo — para darles salida o contarlos por separado cuando en un reclamo falla solo una de las dos partes.
+          </p>
+          <div className="flex items-center gap-3 flex-wrap text-xs mb-2">
+            <span style={{ color: repuestosUnidadesExistentes.interior ? "#15803d" : MUTED }}>
+              {repuestosUnidadesExistentes.interior ? "✓ Unidad interior creada" : "Unidad interior: no creada"}
+            </span>
+            <span style={{ color: repuestosUnidadesExistentes.exterior ? "#15803d" : MUTED }}>
+              {repuestosUnidadesExistentes.exterior ? "✓ Unidad exterior creada" : "Unidad exterior: no creada"}
+            </span>
+          </div>
+          {(!repuestosUnidadesExistentes.interior || !repuestosUnidadesExistentes.exterior) && (
+            <SecondaryButton type="button" onClick={handleCrearRepuestosUnidades} disabled={creandoRepuestosUnidades}>
+              {creandoRepuestosUnidades ? "Creando..." : "Crear repuesto(s) faltante(s)"}
+            </SecondaryButton>
+          )}
+          {avisoRepuestosUnidades && <p className="text-xs mt-1.5" style={{ color: "#15803d" }}>{avisoRepuestosUnidades}</p>}
+        </div>
+      )}
 
       <Field label="Foto de referencia">
         <FotoPicker onChange={handleFoto} />

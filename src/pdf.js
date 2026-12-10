@@ -4331,10 +4331,16 @@ export async function downloadListaPdf(titulo, columnas, filas, fecha, prefijoAr
 // Pensada para imprimir y llevar al depósito: código + nombre legible del producto, y una celda
 // bien grande en blanco para anotar la cantidad a mano — sin mostrar lo que dice el sistema, mismo
 // criterio "a ciegas" que el conteo digital de Auditoría de stock. Apaisada (más ancho) para que
-// las celdas de Cantidad y Observaciones tengan lugar de sobra para escribir con lápiz.
+// el nombre del producto y las celdas de Cantidad/Obs. tengan lugar de sobra.
+// A diferencia del resto de los PDF de la app (grises sutiles, pensados para pantalla), acá todo
+// es negro puro y líneas sólidas sin relleno de color — un relleno o un gris clarito se lava o se
+// ve "borroso" al fotocopiarlo o imprimirlo en una impresora de oficina común. El nombre del
+// producto nunca se corta con "…": si no entra en una línea, pasa a la siguiente (partirEnLineas)
+// y la fila crece lo que haga falta.
 export async function generateHojaConteoPdf(filas, subtitulo, fecha) {
+  const MARGIN_H = 26; // más chico que el MARGIN del resto de los PDF: acá importa aprovechar la hoja
   const pageW = PAGE_H, pageH = PAGE_W;
-  const contentW = pageW - MARGIN * 2;
+  const contentW = pageW - MARGIN_H * 2;
 
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
@@ -4343,63 +4349,85 @@ export async function generateHojaConteoPdf(filas, subtitulo, fecha) {
   const logoBytes = await fetchBytes(`${base}aeon-logo.jpg`);
   const logoImg = logoBytes ? await pdf.embedJpg(logoBytes) : null;
 
-  const COL_CODIGO = 95, COL_CANTIDAD = 110, COL_OBS = 125;
+  const NEGRO = rgb(0, 0, 0);
+  const GRIS_OSCURO = rgb(0.25, 0.25, 0.25);
+  const SIZE_CODIGO = 10, SIZE_PRODUCTO = 11.5, SIZE_HEADER = 9;
+  const LINE_H = 13.5;
+
+  // Cantidad/Obs. van con ancho fijo (espacio para escribir); Código se mide contra el código más
+  // largo de esta hoja en particular (nunca se corta); Producto se lleva todo lo que sobra del
+  // ancho real de la página — cuanto más angosto el código, más lugar para el nombre.
+  const COL_CANTIDAD = 125, COL_OBS = 100;
+  const codigoMaxTexto = filas.reduce((m, f) => Math.max(m, font.widthOfTextAtSize(f.codigo || "", SIZE_CODIGO)), 0);
+  const COL_CODIGO = Math.max(75, Math.min(210, codigoMaxTexto + 14));
   const COL_PRODUCTO = contentW - COL_CODIGO - COL_CANTIDAD - COL_OBS;
-  const ROW_H = 26;
-  const COLS = [["Código", COL_CODIGO], ["Producto", COL_PRODUCTO], ["Cantidad contada", COL_CANTIDAD], ["Observaciones", COL_OBS]];
+  const COLS = [["Código", COL_CODIGO], ["Producto", COL_PRODUCTO], ["Cantidad contada", COL_CANTIDAD], ["Obs.", COL_OBS]];
+
+  // Parte en líneas que entran en maxWidth por palabras enteras — si una sola palabra no entra
+  // (caso raro), la deja igual para no trabarse en un loop infinito.
+  function partirEnLineas(texto, maxWidth, size) {
+    const palabras = String(texto ?? "").split(" ").filter(Boolean);
+    if (palabras.length === 0) return [""];
+    const lineas = [];
+    let actual = "";
+    for (const palabra of palabras) {
+      const candidata = actual ? `${actual} ${palabra}` : palabra;
+      if (!actual || font.widthOfTextAtSize(candidata, size) <= maxWidth) actual = candidata;
+      else { lineas.push(actual); actual = palabra; }
+    }
+    if (actual) lineas.push(actual);
+    return lineas;
+  }
 
   let page, y;
   function text(t, x, yy, opts = {}) {
-    page.drawText(String(t ?? ""), { x, y: yy, size: opts.size || 9, font: opts.bold ? bold : font, color: opts.color || INK });
+    page.drawText(String(t ?? ""), { x, y: yy, size: opts.size || SIZE_CODIGO, font: opts.bold ? bold : font, color: opts.color || NEGRO });
   }
-  function textoAjustado(t, maxWidth, size) {
-    const str = String(t ?? "");
-    if (font.widthOfTextAtSize(str, size) <= maxWidth) return str;
-    let s = str;
-    while (s.length > 1 && font.widthOfTextAtSize(`${s}…`, size) > maxWidth) s = s.slice(0, -1);
-    return `${s}…`;
+  function linea(x0, yy, x1) {
+    page.drawLine({ start: { x: x0, y: yy }, end: { x: x1, y: yy }, thickness: 1, color: NEGRO });
   }
-  function rect(x, yy, w, h, opts = {}) {
-    page.drawRectangle({ x, y: yy, width: w, height: h, color: opts.fill, borderColor: opts.border, borderWidth: opts.border ? 0.7 : 0 });
+  function rect(x, yy, w, h) {
+    page.drawRectangle({ x, y: yy, width: w, height: h, borderColor: NEGRO, borderWidth: 1 });
   }
   function drawColHeader() {
-    rect(MARGIN, y - 20, contentW, 20, { fill: ACCENT_LIGHT });
-    let cx = MARGIN;
+    let cx = MARGIN_H;
     COLS.forEach(([label, w]) => {
-      const lw = bold.widthOfTextAtSize(label, 8);
-      text(label, cx + w / 2 - lw / 2, y - 14, { bold: true, size: 8, color: ACCENT });
+      text(label, cx + 5, y - 13, { bold: true, size: SIZE_HEADER });
       cx += w;
     });
-    y -= 20;
+    linea(MARGIN_H, y - 18, MARGIN_H + contentW);
+    y -= 21;
   }
   function newPage(conEncabezado) {
     page = pdf.addPage([pageW, pageH]);
-    y = pageH - MARGIN;
+    y = pageH - MARGIN_H;
     if (conEncabezado) {
       if (logoImg) {
-        const w = 75;
+        const w = 55;
         const h = (logoImg.height / logoImg.width) * w;
-        page.drawImage(logoImg, { x: MARGIN, y: y - h, width: w, height: h });
+        page.drawImage(logoImg, { x: MARGIN_H, y: y - h, width: w, height: h });
       }
-      text(COMPANY.razonSocial, MARGIN + 85, y - 11, { bold: true, size: 10 });
-      text("Hoja de conteo de stock", MARGIN + 85, y - 25, { size: 9, color: MUTED });
-      if (subtitulo) text(subtitulo, MARGIN + 85, y - 37, { size: 8.5, color: MUTED });
-      text("Fecha:", pageW - MARGIN - 160, y - 11, { bold: true, size: 9 });
-      text(fmtFecha(fecha), pageW - MARGIN - 115, y - 11, { size: 9 });
-      text("Contado por:", pageW - MARGIN - 160, y - 30, { bold: true, size: 9 });
-      rect(pageW - MARGIN - 85, y - 38, 85, 15, { border: BORDER });
-      y -= 52;
+      text(COMPANY.razonSocial, MARGIN_H + 62, y - 9, { bold: true, size: 10.5 });
+      text(subtitulo ? `Hoja de conteo de stock — ${subtitulo}` : "Hoja de conteo de stock", MARGIN_H + 62, y - 22, { size: 9, color: GRIS_OSCURO });
+      text("Fecha:", pageW - MARGIN_H - 230, y - 9, { bold: true, size: 9 });
+      text(fmtFecha(fecha), pageW - MARGIN_H - 195, y - 9, { size: 9 });
+      text("Contado por:", pageW - MARGIN_H - 230, y - 26, { bold: true, size: 9 });
+      rect(pageW - MARGIN_H - 150, y - 33, 150, 16);
+      y -= 40;
     }
     drawColHeader();
   }
-  function ensureSpace(h) {
-    if (y - h < MARGIN) newPage(false);
+  function ensureSpace(h, grupoActual) {
+    if (y - h < MARGIN_H) {
+      newPage(false);
+      if (grupoActual) drawGrupoHeader(`${grupoActual} (continúa)`);
+    }
   }
   function drawGrupoHeader(nombre) {
-    ensureSpace(16 + ROW_H);
-    rect(MARGIN, y - 16, contentW, 16, { fill: ACCENT });
-    text(nombre.toUpperCase(), MARGIN + 6, y - 11.5, { bold: true, size: 8, color: WHITE });
-    y -= 16;
+    ensureSpace(22);
+    text(nombre.toUpperCase(), MARGIN_H, y - 10, { bold: true, size: 9.5 });
+    linea(MARGIN_H, y - 14, MARGIN_H + contentW);
+    y -= 19;
   }
 
   newPage(true);
@@ -4411,26 +4439,28 @@ export async function generateHojaConteoPdf(filas, subtitulo, fecha) {
     grupos.get(key).push(f);
   }
 
-  for (const [categoria, items] of grupos) {
+  for (const [categoria, lista] of grupos) {
     drawGrupoHeader(categoria);
-    for (const it of items) {
-      ensureSpace(ROW_H);
-      let cx = MARGIN;
-      rect(cx, y - ROW_H, COL_CODIGO, ROW_H, { border: BORDER });
-      text(textoAjustado(it.codigo, COL_CODIGO - 8, 8), cx + 4, y - ROW_H / 2 - 3, { size: 8 });
+    for (const it of lista) {
+      const lineasProducto = partirEnLineas(it.producto, COL_PRODUCTO - 10, SIZE_PRODUCTO);
+      const rowH = Math.max(24, lineasProducto.length * LINE_H + 9);
+      ensureSpace(rowH, categoria);
+      let cx = MARGIN_H;
+      rect(cx, y - rowH, COL_CODIGO, rowH);
+      text(it.codigo, cx + 5, y - 14, { size: SIZE_CODIGO });
       cx += COL_CODIGO;
-      rect(cx, y - ROW_H, COL_PRODUCTO, ROW_H, { border: BORDER });
-      text(textoAjustado(it.producto, COL_PRODUCTO - 8, 8.5), cx + 4, y - ROW_H / 2 - 3, { size: 8.5 });
+      rect(cx, y - rowH, COL_PRODUCTO, rowH);
+      lineasProducto.forEach((l, idx) => text(l, cx + 5, y - 14 - idx * LINE_H, { size: SIZE_PRODUCTO }));
       cx += COL_PRODUCTO;
-      rect(cx, y - ROW_H, COL_CANTIDAD, ROW_H, { border: BORDER });
+      rect(cx, y - rowH, COL_CANTIDAD, rowH);
       cx += COL_CANTIDAD;
-      rect(cx, y - ROW_H, COL_OBS, ROW_H, { border: BORDER });
-      y -= ROW_H;
+      rect(cx, y - rowH, COL_OBS, rowH);
+      y -= rowH;
     }
   }
 
-  ensureSpace(20);
-  text(`Total: ${filas.length} código(s)`, MARGIN, y - 12, { size: 8, color: MUTED });
+  ensureSpace(16);
+  text(`Total: ${filas.length} código(s)`, MARGIN_H, y - 10, { size: 8, color: GRIS_OSCURO });
 
   return pdf.save();
 }

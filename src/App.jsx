@@ -12458,6 +12458,7 @@ function ProductoForm({ producto, defaults, matrizCostos, productos, onSave, onC
   const [avisoFicha, setAvisoFicha] = useState("");
   const [diagramaInteriorFile, setDiagramaInteriorFile] = useState(null);
   const [diagramaExteriorFile, setDiagramaExteriorFile] = useState(null);
+  const [alimentacionPrincipalLado, setAlimentacionPrincipalLado] = useState(producto?.alimentacionPrincipalLado || "");
   const [error, setError] = useState("");
   const [guardando, setGuardando] = useState(false);
   const [creandoRepuestosUnidades, setCreandoRepuestosUnidades] = useState(false);
@@ -12584,6 +12585,7 @@ function ProductoForm({ producto, defaults, matrizCostos, productos, onSave, onC
         stockMinimo: stockMinimo === "" ? null : Number(stockMinimo) || 0,
         foto, fotoExterior, especsFicha, noDisponible, fichaTecnicaNombre,
         pendientes: pendientes.trim(),
+        alimentacionPrincipalLado: alimentacionPrincipalLado || "",
       });
       if (fichaDataUrl && id) await guardarFichaTecnica(id, fichaDataUrl);
       if (diagramaInteriorFile && id) await subirDiagramaConexion(id, "interior", diagramaInteriorFile);
@@ -12849,6 +12851,14 @@ function ProductoForm({ producto, defaults, matrizCostos, productos, onSave, onC
           {producto?.diagramaConexionExteriorNombre && !diagramaExteriorFile && (
             <p className="text-xs mb-2" style={{ color: MUTED }}>Actual: {producto.diagramaConexionExteriorNombre} (se conserva si no subís uno nuevo)</p>
           )}
+
+          <Field label="Alimentación principal 220V — ¿por qué unidad ingresa?">
+            <Select value={alimentacionPrincipalLado} onChange={(e) => setAlimentacionPrincipalLado(e.target.value)}>
+              <option value="">Sin especificar</option>
+              <option value="interior">Unidad interior</option>
+              <option value="exterior">Unidad exterior</option>
+            </Select>
+          </Field>
         </>
       )}
 
@@ -13025,6 +13035,11 @@ function ProductoCard({ p, onEdit, onDelete, onQuitarFicha, onQuitarDiagrama, st
 
       {(p.diagramaConexionInteriorUrl || p.diagramaConexionExteriorUrl) && (
         <div className="mt-1.5 flex flex-col gap-1">
+          {p.alimentacionPrincipalLado && (
+            <p className="text-xs flex items-center gap-1" style={{ color: MUTED }}>
+              <Zap size={13} /> Alimentación principal 220V: ingresa por la unidad {p.alimentacionPrincipalLado}.
+            </p>
+          )}
           {[
             { url: p.diagramaConexionInteriorUrl, lado: "interior", label: "Diagrama de conexión eléctrica — Unidad interior" },
             { url: p.diagramaConexionExteriorUrl, lado: "exterior", label: "Diagrama de conexión eléctrica — Unidad exterior" },

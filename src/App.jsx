@@ -5,7 +5,7 @@ import {
   CheckCircle2, Clock, ChevronRight, ChevronDown, ChevronUp, Boxes, Inbox, ArrowRight, Star, Lock, TrendingUp, Camera,
   Tag, FileText, FileSignature, Pencil, Menu, Hammer, PackageCheck, ScanLine, Info, Phone, Share2, Bell, BellRing,
   Ship, ClipboardList, Send, FlaskConical, LogOut, Warehouse, ArrowLeft, Building2,
-  Calculator, ShoppingCart, Layers, Eye, List, Building, CalendarCheck, BadgeDollarSign, Receipt, Target, Trophy, Users, Mail, Printer,
+  Calculator, ShoppingCart, Layers, Eye, List, Building, CalendarCheck, BadgeDollarSign, Receipt, Target, Trophy, Users, Mail, Printer, Zap,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { db, auth, storage } from "./firebase";
@@ -1703,6 +1703,28 @@ function borrarFichaTecnica(productoId) {
   fichaTecnicaCache.delete(productoId);
   return deleteDoc(doc(db, COLLECTIONS.fichasTecnicas, productoId))
     .catch((e) => console.error("Firestore delete error (fichaTecnica)", productoId, e));
+}
+
+// Diagrama de conexión eléctrica (interior/exterior) de fábrica: a diferencia de la ficha técnica,
+// se sube a Storage en vez de guardarse como base64 en el documento — son planos de fábrica que
+// pueden pesar varios MB, muy por encima del límite de 1MB por documento de Firestore.
+const CAMPOS_DIAGRAMA_CONEXION = {
+  interior: { url: "diagramaConexionInteriorUrl", nombre: "diagramaConexionInteriorNombre" },
+  exterior: { url: "diagramaConexionExteriorUrl", nombre: "diagramaConexionExteriorNombre" },
+};
+async function subirDiagramaConexion(productoId, lado, file) {
+  const campos = CAMPOS_DIAGRAMA_CONEXION[lado];
+  const path = `productos/${productoId}/diagrama-${lado}/${Date.now()}_${file.name}`;
+  const archivoRef = storageRef(storage, path);
+  await uploadBytes(archivoRef, file);
+  const url = await getDownloadURL(archivoRef);
+  return updateDoc(doc(db, COLLECTIONS.productos, productoId), { [campos.url]: url, [campos.nombre]: file.name })
+    .catch((e) => console.error("Firestore update error (diagramaConexion)", productoId, e));
+}
+function quitarDiagramaConexion(producto, lado) {
+  const campos = CAMPOS_DIAGRAMA_CONEXION[lado];
+  return updateDoc(doc(db, COLLECTIONS.productos, producto.id), { [campos.url]: "", [campos.nombre]: "" })
+    .catch((e) => console.error("Firestore update error (quitar diagramaConexion)", producto.id, e));
 }
 
 // Fotos de factura de un service de mantenimiento (instaladora/cliente) viven en su propia
@@ -5596,6 +5618,7 @@ export default function App() {
             onEdit={(p) => { setProductoEditando(p); setDrawer("producto"); }}
             onDelete={deleteProducto}
             onQuitarFicha={quitarFichaTecnica}
+            onQuitarDiagrama={quitarDiagramaConexion}
             onImportar={handleImportarCatalogo}
             importando={importandoCatalogo}
             importResultado={importResultado}
@@ -12433,6 +12456,8 @@ function ProductoForm({ producto, defaults, matrizCostos, productos, onSave, onC
   const [subiendoFoto, setSubiendoFoto] = useState(false);
   const [fichaFile, setFichaFile] = useState(null);
   const [avisoFicha, setAvisoFicha] = useState("");
+  const [diagramaInteriorFile, setDiagramaInteriorFile] = useState(null);
+  const [diagramaExteriorFile, setDiagramaExteriorFile] = useState(null);
   const [error, setError] = useState("");
   const [guardando, setGuardando] = useState(false);
   const [creandoRepuestosUnidades, setCreandoRepuestosUnidades] = useState(false);
@@ -12561,6 +12586,8 @@ function ProductoForm({ producto, defaults, matrizCostos, productos, onSave, onC
         pendientes: pendientes.trim(),
       });
       if (fichaDataUrl && id) await guardarFichaTecnica(id, fichaDataUrl);
+      if (diagramaInteriorFile && id) await subirDiagramaConexion(id, "interior", diagramaInteriorFile);
+      if (diagramaExteriorFile && id) await subirDiagramaConexion(id, "exterior", diagramaExteriorFile);
     } catch (err) {
       setError("No se pudo leer la ficha técnica. Probá de nuevo.");
       setGuardando(false);
@@ -12805,6 +12832,26 @@ function ProductoForm({ producto, defaults, matrizCostos, productos, onSave, onC
         <p className="text-xs mb-2" style={{ color: MUTED }}>Ficha técnica actual: {producto.fichaTecnicaNombre} (se conserva si no subís una nueva)</p>
       )}
 
+      {categoriaPrincipal === "Aire Acondicionado" && !esRepuesto && producto?.id && (
+        <>
+          <Field label="Diagrama de conexión eléctrica — Unidad interior (PDF)">
+            <input type="file" accept="application/pdf" onChange={(e) => setDiagramaInteriorFile(e.target.files?.[0] || null)} className="text-xs" />
+          </Field>
+          {diagramaInteriorFile && <p className="text-xs mb-2" style={{ color: MUTED }}>{diagramaInteriorFile.name} ({fmtN(diagramaInteriorFile.size / 1024, 0)}KB)</p>}
+          {producto?.diagramaConexionInteriorNombre && !diagramaInteriorFile && (
+            <p className="text-xs mb-2" style={{ color: MUTED }}>Actual: {producto.diagramaConexionInteriorNombre} (se conserva si no subís uno nuevo)</p>
+          )}
+
+          <Field label="Diagrama de conexión eléctrica — Unidad exterior (PDF)">
+            <input type="file" accept="application/pdf" onChange={(e) => setDiagramaExteriorFile(e.target.files?.[0] || null)} className="text-xs" />
+          </Field>
+          {diagramaExteriorFile && <p className="text-xs mb-2" style={{ color: MUTED }}>{diagramaExteriorFile.name} ({fmtN(diagramaExteriorFile.size / 1024, 0)}KB)</p>}
+          {producto?.diagramaConexionExteriorNombre && !diagramaExteriorFile && (
+            <p className="text-xs mb-2" style={{ color: MUTED }}>Actual: {producto.diagramaConexionExteriorNombre} (se conserva si no subís uno nuevo)</p>
+          )}
+        </>
+      )}
+
       {error && <p className="text-xs mb-2" style={{ color: "#B91C1C" }}>{error}</p>}
       <PrimaryButton onClick={submit} disabled={guardando}>
         {guardando ? "Guardando..." : producto ? "Guardar cambios" : "Guardar producto"}
@@ -12848,7 +12895,7 @@ function DesgloseCostoProducto({ costos, matriz, contenedorCantidad }) {
   );
 }
 
-function ProductoCard({ p, onEdit, onDelete, onQuitarFicha, stockEquipo, comprometidoEquipo, matrizCostos, seleccionable, seleccionado, onToggleSeleccion }) {
+function ProductoCard({ p, onEdit, onDelete, onQuitarFicha, onQuitarDiagrama, stockEquipo, comprometidoEquipo, matrizCostos, seleccionable, seleccionado, onToggleSeleccion }) {
   const tieneCosto = p.costoOrigen || p.costoPy;
   const costosVivos = useMemo(() => calcularCostosProducto(p, matrizCostos || MATRIZ_COSTOS_DEFAULT), [p, matrizCostos]);
   const incompleto = !!(p.pendientes && p.pendientes.trim());
@@ -12975,6 +13022,24 @@ function ProductoCard({ p, onEdit, onDelete, onQuitarFicha, stockEquipo, comprom
           </label>
         )}
       </div>
+
+      {(p.diagramaConexionInteriorUrl || p.diagramaConexionExteriorUrl) && (
+        <div className="mt-1.5 flex flex-col gap-1">
+          {[
+            { url: p.diagramaConexionInteriorUrl, lado: "interior", label: "Diagrama de conexión eléctrica — Unidad interior" },
+            { url: p.diagramaConexionExteriorUrl, lado: "exterior", label: "Diagrama de conexión eléctrica — Unidad exterior" },
+          ].filter((d) => d.url).map((d) => (
+            <div key={d.lado} className="flex items-center gap-1.5">
+              <a href={d.url} target="_blank" rel="noreferrer" className="text-xs flex items-center gap-1" style={{ color: ACCENT }}>
+                <Zap size={13} /> {d.label}
+              </a>
+              <button onClick={() => onQuitarDiagrama(p, d.lado)} title="Quitar diagrama">
+                <X size={12} style={{ color: MUTED }} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -13553,13 +13618,13 @@ function ListaPreciosPanel({ productos, onCerrar }) {
 
 const CATEGORIA_TITULO_CLASE = ["text-xl font-bold", "text-lg font-bold", "text-base font-bold", "text-base font-bold"];
 
-function CategoriaNodo({ nodo, nivel, onEdit, onDelete, onQuitarFicha, stockPorModelo, comprometidoPorModelo, matrizCostos, seleccionable, seleccionados, onToggleSeleccion }) {
+function CategoriaNodo({ nodo, nivel, onEdit, onDelete, onQuitarFicha, onQuitarDiagrama, stockPorModelo, comprometidoPorModelo, matrizCostos, seleccionable, seleccionados, onToggleSeleccion }) {
   if (nodo.productos) {
     return (
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {nodo.productos.map((p) => (
           <ProductoCard
-            key={p.id} p={p} onEdit={onEdit} onDelete={onDelete} onQuitarFicha={onQuitarFicha}
+            key={p.id} p={p} onEdit={onEdit} onDelete={onDelete} onQuitarFicha={onQuitarFicha} onQuitarDiagrama={onQuitarDiagrama}
             stockEquipo={stockPorModelo.get(p.nombre)} comprometidoEquipo={comprometidoPorModelo.get(p.nombre)} matrizCostos={matrizCostos}
             seleccionable={seleccionable} seleccionado={seleccionados?.has(p.id)} onToggleSeleccion={onToggleSeleccion}
           />
@@ -13574,7 +13639,7 @@ function CategoriaNodo({ nodo, nivel, onEdit, onDelete, onQuitarFicha, stockPorM
           <p className={CATEGORIA_TITULO_CLASE[Math.min(nivel, 3)]} style={{ color: nivel === 0 ? INK : MUTED }}>{hijo.valor}</p>
           <div className="mt-2">
             <CategoriaNodo
-              nodo={hijo} nivel={nivel + 1} onEdit={onEdit} onDelete={onDelete} onQuitarFicha={onQuitarFicha}
+              nodo={hijo} nivel={nivel + 1} onEdit={onEdit} onDelete={onDelete} onQuitarFicha={onQuitarFicha} onQuitarDiagrama={onQuitarDiagrama}
               stockPorModelo={stockPorModelo} comprometidoPorModelo={comprometidoPorModelo} matrizCostos={matrizCostos}
               seleccionable={seleccionable} seleccionados={seleccionados} onToggleSeleccion={onToggleSeleccion}
             />
@@ -13684,7 +13749,7 @@ function TablaCombinacionesMultiSplit({ productos }) {
   );
 }
 
-function CatalogoView({ productos, productosTodos, matrizCostos, onAplicarPrecios, equipos, query, onQuery, onNew, onEdit, onDelete, onQuitarFicha, onImportar, importando, importResultado, modoInicial, onCompartirFichasProductos, descargandoId, pdfError }) {
+function CatalogoView({ productos, productosTodos, matrizCostos, onAplicarPrecios, equipos, query, onQuery, onNew, onEdit, onDelete, onQuitarFicha, onQuitarDiagrama, onImportar, importando, importResultado, modoInicial, onCompartirFichasProductos, descargandoId, pdfError }) {
   const fileInputRef = useRef(null);
   const [modo, setModo] = useState(modoInicial === "repuestos" ? "repuestos" : "productos"); // "productos" | "repuestos" — carpetas totalmente separadas
   const [catTab, setCatTab] = useState(CATALOGO_TABS[0].key);
@@ -13890,7 +13955,7 @@ function CatalogoView({ productos, productosTodos, matrizCostos, onAplicarPrecio
         <EmptyState icon={Tag} title="Sin productos en esta categoría" subtitle="Elegí otra pestaña o cargá un producto nuevo acá." />
       ) : (
         <CategoriaNodo
-          nodo={arbol} nivel={0} onEdit={onEdit} onDelete={onDelete} onQuitarFicha={onQuitarFicha}
+          nodo={arbol} nivel={0} onEdit={onEdit} onDelete={onDelete} onQuitarFicha={onQuitarFicha} onQuitarDiagrama={onQuitarDiagrama}
           stockPorModelo={stockPorModelo} comprometidoPorModelo={comprometidoPorModelo} matrizCostos={matrizCostos}
           seleccionable={modoCompartir} seleccionados={seleccionados} onToggleSeleccion={toggleSeleccion}
         />

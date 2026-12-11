@@ -10,6 +10,10 @@ rules_version = '2';
 //   costos, bajo fabricasCompetencia/{fabricaId}/{fileName} (ver ComparadorFabricas/
 //   subirPdfFabricaCompetencia en App.jsx). Es solo un adjunto de consulta — los costos se tipean
 //   a mano, no se leen del PDF.
+// - Diagrama de conexión eléctrica (interior/exterior) de un producto de Aire Acondicionado, bajo
+//   productos/{productoId}/diagrama-{interior|exterior}/{fileName} (ver subirDiagramaConexion en
+//   App.jsx). Va a Storage y no al documento de Firestore porque son PDFs de fábrica pesados
+//   (hasta varios MB) que romperían el límite de 1MB por documento.
 // Mismo alcance "solo admin" para todos, igual que las colecciones "transito" y "cotizaciones"
 // en Firestore.
 //
@@ -35,6 +39,10 @@ service firebase.storage {
     }
 
     match /fabricasCompetencia/{fabricaId}/{fileName} {
+      allow read, write: if esAdmin();
+    }
+
+    match /productos/{productoId}/{diagramaCarpeta}/{fileName} {
       allow read, write: if esAdmin();
     }
   }

@@ -2629,11 +2629,12 @@ export async function generateReporteFisicoPdf(filas, fecha, titulo) {
   const logoBytes = await fetchBytes(`${base}aeon-logo.jpg`);
   const logoImg = logoBytes ? await pdf.embedJpg(logoBytes) : null;
 
-  const colCategoria = 90;
-  const colModelo = 175;
-  const colCant = 50;
-  const colValorUnit = 90;
-  const colValorTotal = CONTENT_W - colCategoria - colModelo - colCant - colValorUnit;
+  const colCategoria = 65;
+  const colEquipo = 125;
+  const colModelo = 155;
+  const colCant = 30;
+  const colValorUnit = 60;
+  const colValorTotal = CONTENT_W - colCategoria - colEquipo - colModelo - colCant - colValorUnit;
 
   let page = pdf.addPage([PAGE_W, PAGE_H]);
   let y = PAGE_H - MARGIN;
@@ -2690,7 +2691,7 @@ export async function generateReporteFisicoPdf(filas, fecha, titulo) {
     rect(MARGIN, y - 20, CONTENT_W, 20, { fill: ACCENT_LIGHT });
     let cx = MARGIN;
     const headers = [
-      ["Categoría", colCategoria], ["Modelo", colModelo], ["Cant.", colCant],
+      ["Categoría", colCategoria], ["Equipo", colEquipo], ["Modelo", colModelo], ["Cant.", colCant],
       ["Valor unit. U$S", colValorUnit], ["Valor total U$S", colValorTotal],
     ];
     headers.forEach(([label, w]) => {
@@ -2717,8 +2718,12 @@ export async function generateReporteFisicoPdf(filas, fecha, titulo) {
 
     let cx = MARGIN;
     rect(cx, y - rowH, colCategoria, rowH, { border: BORDER });
-    centerText(f.categoria || "", cx, y, colCategoria, rowH, { size: 6 });
+    centerText(f.categoriaReal || "—", cx, y, colCategoria, rowH, { size: 6 });
     cx += colCategoria;
+
+    rect(cx, y - rowH, colEquipo, rowH, { border: BORDER });
+    text(f.tipoEquipo || "—", cx + 3, y - rowH / 2 - 3, { size: 6 });
+    cx += colEquipo;
 
     rect(cx, y - rowH, colModelo, rowH, { border: BORDER });
     text(f.modelo || "", cx + 3, y - rowH / 2 - 3, { size: 6.5 });

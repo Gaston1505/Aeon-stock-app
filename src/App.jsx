@@ -1555,14 +1555,21 @@ function playaReconstruidaAlCorte(playaActual, entradas, equipos, corteISO) {
   return [...siguenEnPlaya, ...derivadosDespuesDelCorte];
 }
 
-// Para los reportes: en vez del código interno crudo ("AE-ACV-T62B 60CM-ON-Rep-1"), mostrar
-// qué es y para qué modelo — subcategoria2 guarda el equipo asociado (o "Sirve para todos los
-// codigos" para los repuestos universales).
-function etiquetaRepuesto(p) {
-  const desc = p.descripcion || p.nombre;
-  const asociado = (p.subcategoria2 || "").trim().replace(/-Rep$/, "");
-  if (!asociado || asociado === "Sirve para todos los codigos") return `${desc} — repuesto universal`;
-  return `${desc} — repuesto de ${asociado}`;
+// Para el Reporte para Seguro: separar la categoría real del producto (Aire Acondicionado, Cocina,
+// Termocalefones, Repuestos) del tipo de equipo dentro de esa categoría (ej. "Split Pared — ON-OFF",
+// "Campana — Telescópica") — antes una sola columna "Categoría" mostraba Equipos/Repuestos/Zona de
+// playa (el origen del dato, no qué es el producto), y había que adivinar el resto desde el código.
+// Para un repuesto, subcategoria2 guarda el equipo asociado (o "Sirve para todos los codigos" para
+// los repuestos universales). Para el resto, reusa tituloGrupoLista (misma función que ya arma esta
+// descripción en la Lista de precios).
+function categoriaYTipoDeProducto(p) {
+  if (!p) return { categoriaReal: "", tipoEquipo: "" };
+  if (p.categoriaPrincipal === "Repuestos") {
+    const asociado = (p.subcategoria2 || "").trim().replace(/-Rep$/, "");
+    const tipoEquipo = !asociado || asociado === "Sirve para todos los codigos" ? "Repuesto universal" : `Repuesto de ${asociado}`;
+    return { categoriaReal: "Repuestos", tipoEquipo };
+  }
+  return { categoriaReal: p.categoriaPrincipal || "", tipoEquipo: tituloGrupoLista(p) };
 }
 
 function daysUntil(dateStr) {
@@ -4893,15 +4900,18 @@ export default function App() {
   // Zona de playa sin clasificar todavía. Una fila por origen, con su valor de lista si se
   // encuentra el producto.
   const mercaderiaFisicaParaguay = useMemo(() => {
-    const buscarValor = (modelo) => Number(productos.find((p) => p.nombre === modelo)?.precioLista) || 0;
+    const buscarProducto = (modelo) => productos.find((p) => p.nombre === modelo);
+    const buscarValor = (modelo) => Number(buscarProducto(modelo)?.precioLista) || 0;
     const deEquipos = equipos
       .filter((e) => e.estado !== "Vendido" && e.estado !== "Dado de baja")
-      .map((e) => ({ modelo: e.modelo, categoria: "Equipos", cantidad: Number(e.cantidad) || 1, valorUnitario: buscarValor(e.modelo) }));
+      .map((e) => ({ modelo: e.modelo, categoria: "Equipos", cantidad: Number(e.cantidad) || 1, valorUnitario: buscarValor(e.modelo), ...categoriaYTipoDeProducto(buscarProducto(e.modelo)) }));
+    // El modelo de un repuesto es solo su descripción — a qué equipo pertenece ya va en la
+    // columna Equipo (categoriaYTipoDeProducto), no hace falta repetirlo acá como hace etiquetaRepuesto.
     const deRepuestos = productos
       .filter((p) => p.categoriaPrincipal === "Repuestos")
-      .map((p) => ({ modelo: etiquetaRepuesto(p), categoria: "Repuestos", cantidad: Number(p.stockDisponible) || 0, valorUnitario: Number(p.precioLista) || 0 }))
+      .map((p) => ({ modelo: p.descripcion || p.nombre, categoria: "Repuestos", cantidad: Number(p.stockDisponible) || 0, valorUnitario: Number(p.precioLista) || 0, ...categoriaYTipoDeProducto(p) }))
       .filter((r) => r.cantidad > 0);
-    const dePlaya = playa.map((p) => ({ modelo: p.descripcion, categoria: "Zona de playa", cantidad: Number(p.cantidad) || 1, valorUnitario: buscarValor(codigoDePlaya(p.descripcion)) }));
+    const dePlaya = playa.map((p) => ({ modelo: p.descripcion, categoria: "Zona de playa", cantidad: Number(p.cantidad) || 1, valorUnitario: buscarValor(codigoDePlaya(p.descripcion)), ...categoriaYTipoDeProducto(buscarProducto(codigoDePlaya(p.descripcion))) }));
     return [...deEquipos, ...deRepuestos, ...dePlaya];
   }, [equipos, productos, playa]);
 
@@ -4909,15 +4919,16 @@ export default function App() {
   // un seguro cubre lo que costó reponer la mercadería, no la ganancia de venderla, así que
   // no corresponde usar el precio de lista acá.
   const mercaderiaFisicaParaguayCosto = useMemo(() => {
-    const buscarValor = (modelo) => Number(productos.find((p) => p.nombre === modelo)?.costoPy) || 0;
+    const buscarProducto = (modelo) => productos.find((p) => p.nombre === modelo);
+    const buscarValor = (modelo) => Number(buscarProducto(modelo)?.costoPy) || 0;
     const deEquipos = equipos
       .filter((e) => e.estado !== "Vendido" && e.estado !== "Dado de baja")
-      .map((e) => ({ modelo: e.modelo, categoria: "Equipos", cantidad: Number(e.cantidad) || 1, valorUnitario: buscarValor(e.modelo) }));
+      .map((e) => ({ modelo: e.modelo, categoria: "Equipos", cantidad: Number(e.cantidad) || 1, valorUnitario: buscarValor(e.modelo), ...categoriaYTipoDeProducto(buscarProducto(e.modelo)) }));
     const deRepuestos = productos
       .filter((p) => p.categoriaPrincipal === "Repuestos")
-      .map((p) => ({ modelo: etiquetaRepuesto(p), categoria: "Repuestos", cantidad: Number(p.stockDisponible) || 0, valorUnitario: Number(p.costoPy) || 0 }))
+      .map((p) => ({ modelo: p.descripcion || p.nombre, categoria: "Repuestos", cantidad: Number(p.stockDisponible) || 0, valorUnitario: Number(p.costoPy) || 0, ...categoriaYTipoDeProducto(p) }))
       .filter((r) => r.cantidad > 0);
-    const dePlaya = playa.map((p) => ({ modelo: p.descripcion, categoria: "Zona de playa", cantidad: Number(p.cantidad) || 1, valorUnitario: buscarValor(codigoDePlaya(p.descripcion)) }));
+    const dePlaya = playa.map((p) => ({ modelo: p.descripcion, categoria: "Zona de playa", cantidad: Number(p.cantidad) || 1, valorUnitario: buscarValor(codigoDePlaya(p.descripcion)), ...categoriaYTipoDeProducto(buscarProducto(codigoDePlaya(p.descripcion))) }));
     return [...deEquipos, ...deRepuestos, ...dePlaya];
   }, [equipos, productos, playa]);
 
@@ -7594,7 +7605,12 @@ function agruparMercaderia(mercaderia) {
   const mapa = new Map();
   for (const m of mercaderia) {
     const key = `${m.categoria}|${m.modelo}`;
-    if (!mapa.has(key)) mapa.set(key, { modelo: m.modelo, categoria: m.categoria, cantidad: 0, valorUnitario: m.valorUnitario });
+    if (!mapa.has(key)) {
+      mapa.set(key, {
+        modelo: m.modelo, categoria: m.categoria, cantidad: 0, valorUnitario: m.valorUnitario,
+        categoriaReal: m.categoriaReal || "", tipoEquipo: m.tipoEquipo || "",
+      });
+    }
     mapa.get(key).cantidad += m.cantidad;
   }
   return [...mapa.values()].sort((a, b) => a.categoria.localeCompare(b.categoria) || a.modelo.localeCompare(b.modelo));
@@ -25108,12 +25124,14 @@ function ReporteSeguroView({ mercaderia, comprometidas, productos, auditoriasSto
   // aviso de abajo), se usa el estado actual de siempre.
   const mercaderiaEfectiva = useMemo(() => {
     if (!auditoriaCerradaDelPeriodo || !itemsPeriodo) return mercaderia;
-    const buscarCosto = (codigo) => Number((productos || []).find((p) => p.nombre === codigo)?.costoPy) || 0;
+    const buscarProducto = (codigo) => (productos || []).find((p) => p.nombre === codigo);
+    const buscarCosto = (codigo) => Number(buscarProducto(codigo)?.costoPy) || 0;
     const deEquiposYRepuestos = itemsPeriodo.map((i) => {
       const contadoFinal = i.contadoAdmin != null ? i.contadoAdmin : (i.contadoDeposito != null ? i.contadoDeposito : i.sistemaAlAbrir);
       return {
         modelo: i.codigo, categoria: i.esRepuesto ? "Repuestos" : "Equipos",
         cantidad: Math.max(0, Number(contadoFinal) || 0), valorUnitario: buscarCosto(i.codigo),
+        ...categoriaYTipoDeProducto(buscarProducto(i.codigo)),
       };
     });
     // Zona de playa no se releva en la auditoría — se reconstruye a partir de los cambios reales
@@ -25122,6 +25140,7 @@ function ReporteSeguroView({ mercaderia, comprometidas, productos, auditoriasSto
     const corteISO = finDeMesISO(auditoriaCerradaDelPeriodo.periodo);
     const dePlaya = playaReconstruidaAlCorte(playa, entradas, equipos, corteISO).map((p) => ({
       modelo: p.descripcion, categoria: "Zona de playa", cantidad: p.cantidad, valorUnitario: buscarCosto(codigoDePlaya(p.descripcion)),
+      ...categoriaYTipoDeProducto(buscarProducto(codigoDePlaya(p.descripcion))),
     }));
     return [...deEquiposYRepuestos, ...dePlaya];
   }, [auditoriaCerradaDelPeriodo, itemsPeriodo, mercaderia, productos, playa, entradas, equipos]);
@@ -25140,22 +25159,22 @@ function ReporteSeguroView({ mercaderia, comprometidas, productos, auditoriasSto
       [tituloConPeriodo],
       ["Fecha:", fmtFecha(todayISO())], [],
     ];
-    const columnas = ["Categoría", "Modelo", "Cantidad", "Valor unit. U$S", "Valor total U$S"];
+    const columnas = ["Categoría", "Equipo", "Modelo", "Cantidad", "Valor unit. U$S", "Valor total U$S"];
     const filasDatos = filas.map((f) => [
-      f.categoria, f.modelo, f.cantidad,
+      f.categoriaReal || "—", f.tipoEquipo || "—", f.modelo, f.cantidad,
       f.valorUnitario || "—", (f.cantidad * f.valorUnitario) || "—",
     ]);
-    const filaTotal = [`Total: ${totalCant} unidad(es)`, "", "", "", totalValor];
+    const filaTotal = [`Total: ${totalCant} unidad(es)`, "", "", "", "", totalValor];
     const aoa = [...encabezado, columnas, ...filasDatos, filaTotal];
     const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws["!cols"] = [{ wch: 16 }, { wch: 34 }, { wch: 10 }, { wch: 16 }, { wch: 16 }];
+    ws["!cols"] = [{ wch: 16 }, { wch: 22 }, { wch: 28 }, { wch: 10 }, { wch: 16 }, { wch: 16 }];
     const filaHeaderIdx = encabezado.length;
     const filaTotalIdx = filaHeaderIdx + 1 + filasDatos.length;
     ws["!merges"] = [
-      { s: { r: 0, c: 0 }, e: { r: 0, c: 4 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: 4 } },
-      { s: { r: 2, c: 0 }, e: { r: 2, c: 4 } }, { s: { r: 3, c: 0 }, e: { r: 3, c: 4 } },
-      { s: { r: 4, c: 0 }, e: { r: 4, c: 4 } }, { s: { r: 6, c: 0 }, e: { r: 6, c: 4 } },
-      { s: { r: filaTotalIdx, c: 0 }, e: { r: filaTotalIdx, c: 3 } },
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 5 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: 5 } },
+      { s: { r: 2, c: 0 }, e: { r: 2, c: 5 } }, { s: { r: 3, c: 0 }, e: { r: 3, c: 5 } },
+      { s: { r: 4, c: 0 }, e: { r: 4, c: 5 } }, { s: { r: 6, c: 0 }, e: { r: 6, c: 5 } },
+      { s: { r: filaTotalIdx, c: 0 }, e: { r: filaTotalIdx, c: 4 } },
     ];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, "Reporte Seguro");
@@ -25222,7 +25241,7 @@ function ReporteSeguroView({ mercaderia, comprometidas, productos, auditoriasSto
       ) : (
         <Table
           columns={[
-            { key: "categoria", label: "Categoría" }, { key: "modelo", label: "Modelo" },
+            { key: "categoriaReal", label: "Categoría" }, { key: "tipoEquipo", label: "Equipo" }, { key: "modelo", label: "Modelo" },
             { key: "cantidad", label: "Cantidad" }, { key: "valorUnitario", label: "Valor unit. U$S" },
             { key: "valorTotal", label: "Valor total U$S" },
           ]}
@@ -25232,14 +25251,13 @@ function ReporteSeguroView({ mercaderia, comprometidas, productos, auditoriasSto
           ]}
           renderCell={(key, row) => {
             if (row.esTotal) {
-              if (key === "categoria") return "";
-              if (key === "valorUnitario") return "";
+              if (key === "categoriaReal" || key === "tipoEquipo" || key === "valorUnitario") return "";
               if (key === "valorTotal") return <strong>U$S {row.valorTotal.toLocaleString("es-PY")}</strong>;
               if (key === "modelo" || key === "cantidad") return <strong>{row[key]}</strong>;
             }
             if (key === "valorUnitario") return row.valorUnitario ? `U$S ${row.valorUnitario.toLocaleString("es-PY")}` : "—";
             if (key === "valorTotal") { const t = row.cantidad * row.valorUnitario; return t ? `U$S ${t.toLocaleString("es-PY")}` : "—"; }
-            return row[key] ?? "—";
+            return row[key] || "—";
           }}
         />
       )}

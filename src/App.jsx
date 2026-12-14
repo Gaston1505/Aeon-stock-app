@@ -13033,6 +13033,12 @@ function ProductoCard({ p, onEdit, onDelete, onQuitarFicha, onQuitarDiagrama, st
         )}
       </div>
 
+      {p.alimentacionPrincipalLado && !(p.diagramaConexionInteriorUrl || p.diagramaConexionExteriorUrl) && (
+        <p className="text-xs mt-1.5 flex items-center gap-1" style={{ color: MUTED }}>
+          <Zap size={13} /> Alimentación principal 220V: ingresa por la unidad {p.alimentacionPrincipalLado}.
+        </p>
+      )}
+
       {(p.diagramaConexionInteriorUrl || p.diagramaConexionExteriorUrl) && (
         <div className="mt-1.5 flex flex-col gap-1">
           {p.alimentacionPrincipalLado && (

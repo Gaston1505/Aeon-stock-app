@@ -12946,7 +12946,12 @@ function ProductoCard({ p, onEdit, onDelete, onQuitarFicha, onQuitarDiagrama, st
           {p.categoriaPrincipal === "Repuestos" && p.descripcion ? (
             <p className="text-sm font-medium mt-1" style={{ color: INK }}>{p.descripcion}</p>
           ) : (
-            p.categoria && <p className="text-xs mt-1" style={{ color: MUTED }}>{p.categoria}</p>
+            // "categoria" es un campo de texto libre aparte del desplegable categoriaPrincipal —
+            // si alguien no lo escribió a mano (quedó vacío o con un typo), mostrar categoriaPrincipal
+            // en su lugar para que esta línea nunca quede en blanco.
+            (p.categoria || p.categoriaPrincipal) && (
+              <p className="text-xs mt-1" style={{ color: MUTED }}>{p.categoria || p.categoriaPrincipal}</p>
+            )
           )}
         </div>
       </div>

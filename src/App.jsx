@@ -6637,7 +6637,6 @@ function SalidasPorRemito({ movimientos, productos, equipos, pedidos, ventas, co
     ),
     [movimientos, productos, equipos]
   );
-  if (grupos.length === 0) return <EmptyState icon={Package} title="Todavía no hay registros" subtitle="Usá el botón de arriba para cargar el primero." />;
   // Un remito de Venta queda "completado" (mercadería ya entregada por ser una Salida, factura
   // confirmada y Pagada marcada) cuando no necesita más seguimiento — se saca de la vista
   // principal para no mezclarlo con los que todavía están en curso, y queda en un Historial aparte.
@@ -6652,6 +6651,10 @@ function SalidasPorRemito({ movimientos, productos, equipos, pedidos, ventas, co
     }
     return [activos, historial];
   }, [grupos, pedidos]);
+  // El chequeo de "sin registros" va después de los hooks de arriba — si no, al pasar de haber
+  // resultados a cero (ej. una búsqueda que no matchea nada) el componente llamaría menos hooks
+  // que en el render anterior y React tira "Rendered fewer hooks than expected".
+  if (grupos.length === 0) return <EmptyState icon={Package} title="Todavía no hay registros" subtitle="Usá el botón de arriba para cargar el primero." />;
   const renderGrupo = (g) => {
         const m0 = g.items[0];
         const motivos = [...new Set(g.items.map((m) => m.motivo).filter(Boolean))].join(", ");

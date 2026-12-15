@@ -158,6 +158,8 @@ const MOTIVO_DEFAULT = {
   vendible: "Venta",
   vendible_desc: "Venta",
   recuperables: "Reposición de equipo en reparación",
+  playa: "Venta",
+  repuesto: "Venta",
 };
 
 const MOTIVOS_BAJA = [
@@ -10546,6 +10548,7 @@ function MovimientoForm({ equipos, playa, productos, comprometidas = [], grupos 
   const [cantidad, setCantidad] = useState(1);
   const [motivo, setMotivo] = useState(preset ? (MOTIVO_DEFAULT[preset.categoria] || "") : "");
   const [monto, setMonto] = useState("");
+  const [montoTocado, setMontoTocado] = useState(false);
   const [lineas, setLineas] = useState([]);
   const [cliente, setCliente] = useState("");
   const [remito, setRemito] = useState("");
@@ -10595,6 +10598,23 @@ function MovimientoForm({ equipos, playa, productos, comprometidas = [], grupos 
     : decisionComp === "reserva" ? (reservaElegida ? Math.min(reservaElegida.pendiente - enLoteDeReserva, fisicoRestante) : 0)
     : Math.min(libres, fisicoRestante);
 
+  // Producto del catálogo detrás de este origen — de ahí sale el precio de lista que se sugiere
+  // en Monto U$S (igual que en Ventas comprometidas): para un equipo, el producto cuyo nombre
+  // coincide con su modelo; para un repuesto, el origen YA es el producto; para zona de playa, el
+  // código va entre paréntesis al final de la descripción (ver codigoDePlaya).
+  const productoCatalogoDe = (so) => {
+    if (!so || !cat) return null;
+    if (cat.type === "equipo") return productos.find((p) => p.nombre === so.modelo) || null;
+    if (cat.type === "producto-repuesto") return so;
+    if (cat.type === "playa") return productos.find((p) => p.nombre === codigoDePlaya(so.descripcion)) || null;
+    return null;
+  };
+  const productoCatalogo = productoCatalogoDe(source);
+  const sugerirMonto = (cant, prod) => {
+    if (montoTocado || !prod) return;
+    setMonto(String((Number(prod.precioLista) || 0) * cant));
+  };
+
   const resetDecision = () => { setDecisionComp("libre"); setReservaId(""); };
   const handleCategoria = (v) => {
     setCategoria(v);
@@ -10602,13 +10622,29 @@ function MovimientoForm({ equipos, playa, productos, comprometidas = [], grupos 
     setCantidad(1);
     setMotivo(MOTIVO_DEFAULT[v] || "");
     setMonto("");
+    setMontoTocado(false);
     resetDecision();
+  };
+  const handleSource = (id) => {
+    setSourceId(id);
+    setCantidad(1);
+    resetDecision();
+    setMontoTocado(false);
+    sugerirMonto(1, productoCatalogoDe(opciones.find((o) => o.id === id)));
+  };
+  const handleCantidad = (v) => {
+    setCantidad(v);
+    sugerirMonto(Number(v) || 0, productoCatalogo);
+  };
+  const handleMotivo = (v) => {
+    setMotivo(v);
+    if (v === "Venta") sugerirMonto(Number(cantidad) || 0, productoCatalogo);
   };
   const elegirDecision = (d) => {
     setDecisionComp(d);
     setReservaId("");
     setCantidad(1);
-    if (d === "reserva") setMotivo("Venta");
+    if (d === "reserva") { setMotivo("Venta"); sugerirMonto(1, productoCatalogo); }
   };
   const elegirReserva = (id) => {
     setReservaId(id);
@@ -10671,7 +10707,7 @@ function MovimientoForm({ equipos, playa, productos, comprometidas = [], grupos 
       );
       return;
     }
-    if (cat.type === "equipo" && !motivo) {
+    if (!motivo) {
       setError("Elegí el motivo de la salida.");
       return;
     }
@@ -10702,7 +10738,7 @@ function MovimientoForm({ equipos, playa, productos, comprometidas = [], grupos 
     } else {
       setLineas([...lineas, {
         categoria: cat.value, categoriaLabel: cat.label, sourceId, codigo, modelo,
-        cantidad: cant, motivo: cat.type === "equipo" ? motivo : "",
+        cantidad: cant, motivo,
         monto: nuevoMonto,
         decisionComp, reservaId: reservaElegida?.id || "", reservaTexto: reservaElegida ? textoReserva(reservaElegida) : "",
         cotizacionId: reservaElegida?.cotizacionId || "", usaComprometido,
@@ -10713,6 +10749,7 @@ function MovimientoForm({ equipos, playa, productos, comprometidas = [], grupos 
     setCantidad(1);
     setMotivo(MOTIVO_DEFAULT[categoria] || "");
     setMonto("");
+    setMontoTocado(false);
     resetDecision();
   };
 
@@ -10763,16 +10800,16 @@ function MovimientoForm({ equipos, playa, productos, comprometidas = [], grupos 
           {cat.type === "equipo" ? (
             <SelectorEquipo
               equiposDisponibles={opciones} productos={productos} comprometidas={comprometidas}
-              value={sourceId} onChange={(id) => { setSourceId(id); setCantidad(1); resetDecision(); }}
+              value={sourceId} onChange={handleSource}
             />
           ) : cat.type === "producto-repuesto" ? (
             <SelectorProducto
               productos={opciones} productosPorGrupo={opcionesPorGrupo}
-              value={sourceId} onChange={(id) => { setSourceId(id); setCantidad(1); resetDecision(); }}
+              value={sourceId} onChange={handleSource}
               placeholder="Repuesto..."
             />
           ) : (
-            <Select value={sourceId} onChange={(e) => { setSourceId(e.target.value); setCantidad(1); resetDecision(); }}>
+            <Select value={sourceId} onChange={(e) => handleSource(e.target.value)}>
               <option value="">Seleccionar...</option>
               {opciones.map((o) => (
                 <option key={o.id} value={o.id}>{o.descripcion} (disponible: {o.cantidad || 1})</option>
@@ -10843,18 +10880,28 @@ function MovimientoForm({ equipos, playa, productos, comprometidas = [], grupos 
       )}
       {source && (
         <Field label={`Cantidad a retirar (disponible: ${disponible})`}>
-          <TextInput type="number" min="1" max={disponible} value={cantidad} onChange={(e) => setCantidad(e.target.value)} />
+          <TextInput type="number" min="1" max={disponible} value={cantidad} onChange={(e) => handleCantidad(e.target.value)} />
         </Field>
       )}
-      {cat && cat.type === "equipo" && (
+      {source && (
         <Field label="Motivo de la salida">
-          <Select value={motivo} onChange={(e) => setMotivo(e.target.value)}>
+          <Select value={motivo} onChange={(e) => handleMotivo(e.target.value)}>
+            <option value="">Elegí el motivo...</option>
             {MOTIVOS_SALIDA.map((m) => <option key={m.value} value={m.value}>{m.value}</option>)}
           </Select>
         </Field>
       )}
-      {motivo === "Venta" && (
-        <Field label="Monto U$S"><TextInput type="number" value={monto} onChange={(e) => setMonto(e.target.value)} placeholder="Opcional" /></Field>
+      {source && motivo === "Venta" && (
+        <>
+          {productoCatalogo && (
+            <p className="text-xs mb-1.5" style={{ color: MUTED }}>
+              Precio de lista: U$S {Number(productoCatalogo.precioLista || 0).toLocaleString("es-PY")} — el monto se sugiere solo, pero se puede editar libremente si se negoció otro precio.
+            </p>
+          )}
+          <Field label="Monto U$S">
+            <TextInput type="number" value={monto} onChange={(e) => { setMonto(e.target.value); setMontoTocado(true); }} placeholder="Opcional" />
+          </Field>
+        </>
       )}
       <SecondaryButton onClick={agregarLinea}><Plus size={14} /> Agregar a la salida</SecondaryButton>
 

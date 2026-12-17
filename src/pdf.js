@@ -4350,7 +4350,9 @@ export async function downloadListaPdf(titulo, columnas, filas, fecha, prefijoAr
 // y la fila crece lo que haga falta.
 export async function generateHojaConteoPdf(filas, subtitulo, fecha) {
   const MARGIN_H = 26; // más chico que el MARGIN del resto de los PDF: acá importa aprovechar la hoja
-  const pageW = PAGE_H, pageH = PAGE_W;
+  // Vertical (no apaisada): el tamaño de la página es lo que el diálogo de impresión del navegador
+  // lee para proponer la orientación por default — en horizontal salía preseleccionado "Horizontal".
+  const pageW = PAGE_W, pageH = PAGE_H;
   const contentW = pageW - MARGIN_H * 2;
 
   const pdf = await PDFDocument.create();

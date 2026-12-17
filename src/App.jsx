@@ -15200,6 +15200,7 @@ function ConteoCiegoRow({ item, campo, onGuardar }) {
         <CodigoNombre codigo={item.codigo} />
       </div>
       <input
+        id={`conteo-cant-${item.codigo}`}
         type="number" min="0" inputMode="numeric" value={valor}
         onChange={(e) => setValor(e.target.value)}
         onBlur={confirmar}
@@ -15217,6 +15218,125 @@ function ConteoCiegoRow({ item, campo, onGuardar }) {
 
 // Lista de conteo ciego, agrupada por categoría y con buscador — la usan tanto depósito (su
 // propio conteo) como admin (el suyo), cada uno contra un campo distinto del mismo ítem.
+// Lector de código de barras para el conteo: escaneás (cámara, pistola o a mano) y te ubica
+// directo en esa fila — filtra la lista a ese código exacto (mismo mecanismo que el buscador de
+// siempre) y deja el cursor listo en la cantidad, para no arriesgarse a cargarle el número a un
+// código parecido por error.
+function LectorConteo({ productos, items, onQuery }) {
+  const [activo, setActivo] = useState(false);
+  const [scanInput, setScanInput] = useState("");
+  const [error, setError] = useState("");
+  const [camaraActiva, setCamaraActiva] = useState(false);
+  const [camaraError, setCamaraError] = useState("");
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const detectorRef = useRef(null);
+  const intervalRef = useRef(null);
+
+  const detenerCamara = () => {
+    if (intervalRef.current) { clearInterval(intervalRef.current); intervalRef.current = null; }
+    if (streamRef.current) { streamRef.current.getTracks().forEach((t) => t.stop()); streamRef.current = null; }
+    setCamaraActiva(false);
+  };
+
+  const buscar = (valor) => {
+    const v = (valor || "").trim();
+    if (!v) return;
+    const parsed = parsearSerial(v, productos);
+    const clave = parsed ? claveCodigo(parsed.producto.nombre) : claveCodigo(v);
+    const item = items.find((i) => claveCodigo(i.codigo) === clave);
+    if (!item) {
+      setError(`No se encontró el código "${v}" en este conteo.`);
+      return;
+    }
+    setError("");
+    detenerCamara();
+    onQuery(item.codigo);
+    setTimeout(() => { document.getElementById(`conteo-cant-${item.codigo}`)?.focus(); }, 60);
+  };
+
+  const registrarScan = () => { buscar(scanInput); setScanInput(""); };
+  const handleKeyDown = (e) => { if (e.key === "Enter") { e.preventDefault(); registrarScan(); } };
+
+  const iniciarCamara = async () => {
+    setCamaraError("");
+    if (!("BarcodeDetector" in window)) {
+      setCamaraError("Este navegador no soporta lectura de códigos por cámara (probá con Chrome en Android). Usá la pistola o escribí el código a mano.");
+      return;
+    }
+    try {
+      detectorRef.current = new window.BarcodeDetector({ formats: FORMATOS_BARCODE });
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      streamRef.current = stream;
+      setCamaraActiva(true);
+    } catch (err) {
+      setCamaraError("No se pudo acceder a la cámara. Revisá que le hayas dado permiso al navegador.");
+    }
+  };
+
+  useEffect(() => {
+    if (!camaraActiva || !streamRef.current || !videoRef.current || !detectorRef.current) return;
+    const video = videoRef.current;
+    video.srcObject = streamRef.current;
+    video.play().catch(() => {});
+    intervalRef.current = setInterval(async () => {
+      if (video.readyState < 2) return;
+      try {
+        const codigos = await detectorRef.current.detect(video);
+        if (codigos.length > 0) buscar(codigos[0].rawValue);
+      } catch (e) {
+        // Cuadro no decodificable — se sigue intentando en el próximo ciclo.
+      }
+    }, 350);
+    return () => { if (intervalRef.current) { clearInterval(intervalRef.current); intervalRef.current = null; } };
+  }, [camaraActiva]);
+
+  useEffect(() => () => { if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop()); }, []);
+
+  if (!activo) {
+    return (
+      <SecondaryButton onClick={() => setActivo(true)}><ScanLine size={14} /> Lector de código</SecondaryButton>
+    );
+  }
+
+  return (
+    <div className="mb-3 p-3 rounded-lg border" style={{ borderColor: BORDER }}>
+      <div className="flex items-center justify-between mb-2">
+        <p className="text-sm font-semibold" style={{ color: INK }}>Lector de código</p>
+        <button onClick={() => { detenerCamara(); setActivo(false); setError(""); }}>
+          <X size={14} style={{ color: MUTED }} />
+        </button>
+      </div>
+      <p className="text-xs mb-2" style={{ color: MUTED }}>
+        Escaneá el código del producto — te filtra la lista a esa fila sola y deja el cursor listo para cargar la cantidad.
+      </p>
+      <div className="mb-2">
+        {!camaraActiva ? (
+          <SecondaryButton onClick={iniciarCamara}><Camera size={14} /> Escanear con la cámara</SecondaryButton>
+        ) : (
+          <SecondaryButton onClick={detenerCamara}><X size={14} /> Cerrar cámara</SecondaryButton>
+        )}
+      </div>
+      {camaraError && <p className="text-xs mb-2" style={{ color: "#B45309" }}>{camaraError}</p>}
+      {camaraActiva && (
+        <div className="mb-3 rounded-lg overflow-hidden border" style={{ borderColor: BORDER }}>
+          <video ref={videoRef} muted playsInline className="w-full" style={{ maxHeight: 220, backgroundColor: "#000" }} />
+        </div>
+      )}
+      <input
+        autoFocus
+        value={scanInput}
+        onChange={(e) => setScanInput(e.target.value)}
+        onKeyDown={handleKeyDown}
+        placeholder="Apuntá la pistola acá y escaneá — o tipeá el código y Enter"
+        className="w-full text-sm px-3 py-2 rounded-md border outline-none"
+        style={{ borderColor: BORDER, color: INK }}
+      />
+      {error && <p className="text-xs mt-1.5" style={{ color: "#B91C1C" }}>{error}</p>}
+    </div>
+  );
+}
+
 function ListaConteoCiego({ items, productos, query, onQuery, campo, onGuardar, titulo, subtitulo, onImprimirPapel, onDescargarPapel }) {
   const filtrados = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -15267,6 +15387,9 @@ function ListaConteoCiego({ items, productos, query, onQuery, campo, onGuardar, 
         <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: "#FFFFFF" }}>
           <div className="h-full rounded-full" style={{ width: `${progresoPct}%`, backgroundColor: ACCENT }} />
         </div>
+      </div>
+      <div className="mb-3">
+        <LectorConteo productos={productos} items={items} onQuery={onQuery} />
       </div>
       <div className="mb-3">
         <BuscadorCodigoArbol productos={productos} query={query} onQuery={onQuery} />

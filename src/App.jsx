@@ -4222,15 +4222,19 @@ export default function App() {
   const addCliente = (data) => addItem(COLLECTIONS.clientes, data);
   const updateCliente = (id, data) => updateItem(COLLECTIONS.clientes, id, data);
   const deleteCliente = (id) => deleteItem(COLLECTIONS.clientes, id);
-  const upsertClienteTelefono = (nombre, telefono) => {
+  const upsertClienteTelefono = (nombre, telefono, ruc) => {
     const n = (nombre || "").trim();
     const t = (telefono || "").trim();
-    if (!n || !t) return;
+    const r = (ruc || "").trim();
+    if (!n || (!t && !r)) return;
     const existente = clientes.find((c) => (c.nombre || "").trim().toLowerCase() === n.toLowerCase());
     if (existente) {
-      if (existente.telefono !== t) updateItem(COLLECTIONS.clientes, existente.id, { telefono: t });
+      const patch = {};
+      if (t && existente.telefono !== t) patch.telefono = t;
+      if (r && existente.ruc !== r) patch.ruc = r;
+      if (Object.keys(patch).length > 0) updateItem(COLLECTIONS.clientes, existente.id, patch);
     } else {
-      addItem(COLLECTIONS.clientes, { nombre: n, telefono: t });
+      addItem(COLLECTIONS.clientes, { nombre: n, telefono: t, ruc: r });
     }
   };
 
@@ -15820,6 +15824,8 @@ function CotizacionForm({ productos, clientes, cotizaciones, matrizCostos, onGua
   const [cliente, setCliente] = useState(initial?.cliente || "");
   const [telefono, setTelefono] = useState(initial?.clienteTelefono || "");
   const telefonoAutoRef = useRef(null);
+  const [ruc, setRuc] = useState(initial?.clienteRuc || "");
+  const rucAutoRef = useRef(null);
   const [obra, setObra] = useState(initial?.obra || "");
   const [clienteReal, setClienteReal] = useState(initial?.clienteReal || "");
   const [categoria, setCategoria] = useState(initial && rubroDeCotizacion(initial) !== "Sin rubro" ? rubroDeCotizacion(initial) : "");
@@ -15898,16 +15904,24 @@ function CotizacionForm({ productos, clientes, cotizaciones, matrizCostos, onGua
       setTelefono(sugerido);
       telefonoAutoRef.current = sugerido;
     }
+    const rucSugerido = match ? (match.ruc || "") : "";
+    if (ruc === "" || ruc === rucAutoRef.current) {
+      setRuc(rucSugerido);
+      rucAutoRef.current = rucSugerido;
+    }
   };
 
   // Elegir una sugerencia del SelectorCliente: a diferencia de tipear, acá tenemos el cliente
-  // completo — carga la EMPRESA (lo que va en el PDF) y el teléfono de ese contacto de una vez,
-  // sin depender de que el texto matchee de nuevo contra la lista.
+  // completo — carga la EMPRESA (lo que va en el PDF), el teléfono y el RUC de ese contacto de
+  // una vez, sin depender de que el texto matchee de nuevo contra la lista.
   const handleSeleccionarCliente = (c) => {
     setCliente((c.empresa || c.nombre || "").trim());
     const t = c.telefono || "";
     setTelefono(t);
     telefonoAutoRef.current = t;
+    const r = c.ruc || "";
+    setRuc(r);
+    rucAutoRef.current = r;
   };
 
   // Fábricas de Aire Acondicionado cargadas (Midea, TCL, Chigo...) — dato puramente interno
@@ -16005,13 +16019,14 @@ function CotizacionForm({ productos, clientes, cotizaciones, matrizCostos, onGua
       serviciosAdicionales: dI.serviciosAdicionales,
       fechaEntregaEstimada, diasValidez: Number(diasValidez) || 30, formaPago, obs,
       clienteReal, moneda, tipoCambio: moneda === "PYG" ? Number(tipoCambio) || 0 : 0,
+      clienteRuc: ruc.trim(),
     };
   };
 
   // `principal`: true si esta nueva pasa a ser la que cuenta para la obra; `mantenerPrincipalId`
   // si se elige dejar la actual (hay que marcarla de verdad, ver addCotizacion en App).
   const guardarFinal = (hiloId, extra = {}) => {
-    if (onGuardarCliente) onGuardarCliente(cliente, telefono);
+    if (onGuardarCliente) onGuardarCliente(cliente, telefono, ruc);
     onSave({ ...datosComunes(), estado: "Pendiente", hiloId, ...extra });
   };
 
@@ -16019,7 +16034,7 @@ function CotizacionForm({ productos, clientes, cotizaciones, matrizCostos, onGua
   // updateItem sólo pisa los campos que le pasamos, así que el resto del documento (incluida
   // la versión anterior en el historial) queda intacto.
   const guardarEdicion = () => {
-    if (onGuardarCliente) onGuardarCliente(cliente, telefono);
+    if (onGuardarCliente) onGuardarCliente(cliente, telefono, ruc);
     onGuardarEdicion(editId, datosComunes());
   };
 
@@ -16212,6 +16227,13 @@ function CotizacionForm({ productos, clientes, cotizaciones, matrizCostos, onGua
         <SelectorCliente
           clientes={clientes} value={cliente} onChange={handleClienteChange} onSeleccionar={handleSeleccionarCliente}
           placeholder="Nombre de la empresa o del contacto"
+        />
+      </Field>
+      <Field label="RUC (opcional — sale en el PDF, debajo de Cliente — se autocompleta si ya lo cargaste antes)">
+        <TextInput
+          value={ruc}
+          onChange={(e) => { setRuc(e.target.value); rucAutoRef.current = null; }}
+          placeholder="Ej: 80012345-6"
         />
       </Field>
       <Field label="Teléfono / WhatsApp del cliente (opcional — se autocompleta si ya lo cargaste antes)">

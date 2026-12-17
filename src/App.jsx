@@ -5341,33 +5341,39 @@ export default function App() {
               <FileText size={16} />
               Manual de uso
             </a>
-            <button
-              onClick={() => handleCompartirArchivoEstatico(`${import.meta.env.BASE_URL}presentacion-comercial.pdf`, "Presentacion_comercial_AEON.pdf", "Presentación comercial — AEON Home Tech")}
-              disabled={descargandoId === "Presentacion_comercial_AEON.pdf"}
-              className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-left"
-              style={{ color: MUTED }}
-            >
-              <Send size={16} />
-              {descargandoId === "Presentacion_comercial_AEON.pdf" ? "Generando..." : "Presentación comercial"}
-            </button>
-            <button
-              onClick={() => handleCompartirArchivoEstatico(`${import.meta.env.BASE_URL}catalogo.pdf`, "Catalogo_AEON.pdf", "Catálogo de productos — AEON Home Tech")}
-              disabled={descargandoId === "Catalogo_AEON.pdf"}
-              className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-left"
-              style={{ color: MUTED }}
-            >
-              <Send size={16} />
-              {descargandoId === "Catalogo_AEON.pdf" ? "Generando..." : "Catálogo"}
-            </button>
-            <button
-              onClick={() => handleCompartirArchivoEstatico(`${import.meta.env.BASE_URL}datos-bancarios.jpeg`, "Datos_Bancarios_Quantum.jpeg", "Datos bancarios — Quantum Investments S.A.")}
-              disabled={descargandoId === "Datos_Bancarios_Quantum.jpeg"}
-              className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-left"
-              style={{ color: MUTED }}
-            >
-              <Send size={16} />
-              {descargandoId === "Datos_Bancarios_Quantum.jpeg" ? "Generando..." : "Datos bancarios"}
-            </button>
+            {esAdmin && (
+              <button
+                onClick={() => handleCompartirArchivoEstatico(`${import.meta.env.BASE_URL}presentacion-comercial.pdf`, "Presentacion_comercial_AEON.pdf", "Presentación comercial — AEON Home Tech")}
+                disabled={descargandoId === "Presentacion_comercial_AEON.pdf"}
+                className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-left"
+                style={{ color: MUTED }}
+              >
+                <Send size={16} />
+                {descargandoId === "Presentacion_comercial_AEON.pdf" ? "Generando..." : "Presentación comercial"}
+              </button>
+            )}
+            {esAdmin && (
+              <button
+                onClick={() => handleCompartirArchivoEstatico(`${import.meta.env.BASE_URL}catalogo.pdf`, "Catalogo_AEON.pdf", "Catálogo de productos — AEON Home Tech")}
+                disabled={descargandoId === "Catalogo_AEON.pdf"}
+                className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-left"
+                style={{ color: MUTED }}
+              >
+                <Send size={16} />
+                {descargandoId === "Catalogo_AEON.pdf" ? "Generando..." : "Catálogo"}
+              </button>
+            )}
+            {esAdmin && (
+              <button
+                onClick={() => handleCompartirArchivoEstatico(`${import.meta.env.BASE_URL}datos-bancarios.jpeg`, "Datos_Bancarios_Quantum.jpeg", "Datos bancarios — Quantum Investments S.A.")}
+                disabled={descargandoId === "Datos_Bancarios_Quantum.jpeg"}
+                className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-left"
+                style={{ color: MUTED }}
+              >
+                <Send size={16} />
+                {descargandoId === "Datos_Bancarios_Quantum.jpeg" ? "Generando..." : "Datos bancarios"}
+              </button>
+            )}
             <button
               onClick={() => compartirTexto(`Ubicación del depósito — AEON Home Tech: ${DEPOSITO_UBICACION_MAPS_URL}`, "Ubicación del depósito — AEON Home Tech")}
               className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-left"
@@ -5497,7 +5503,7 @@ export default function App() {
               </>
             }
           >
-            <div className="mb-3"><ValorizacionResumen v={valorizarEquipos(filteredEquipos, productos)} /></div>
+            {esAdmin && <div className="mb-3"><ValorizacionResumen v={valorizarEquipos(filteredEquipos, productos)} /></div>}
             <Table
               columns={[
                 { key: "codigo", label: "Código interno" }, { key: "serie", label: "N° de serie" },
@@ -5667,7 +5673,7 @@ export default function App() {
         )}
 
         {tab === "recuperables" && (
-          <RecuperablesView recuperables={recuperables} productos={productos} query={query} onQuery={setQuery} onUpdateEstado={updateEquipoEstado} onUpdateField={updateEquipoField} />
+          <RecuperablesView recuperables={recuperables} productos={productos} query={query} onQuery={setQuery} onUpdateEstado={updateEquipoEstado} onUpdateField={updateEquipoField} esAdmin={esAdmin} />
         )}
 
         {tab === "muestras" && (
@@ -6762,7 +6768,10 @@ function SalidasPorRemito({ movimientos, productos, equipos, pedidos, ventas, co
         const esVenta = m0.motivo === "Venta";
         const facturada = !!pedido?.facturaConfirmada;
         const pagado = !!pedido?.pagado;
-        const badgesVenta = esVenta && (
+        // Facturación/cobro (y el monto de "Pago parcial") es información de plata — igual que
+        // EstadoVentaRemito más abajo, queda solo para admin; depósito no debería ver ni el estado
+        // ni el número.
+        const badgesVenta = esAdmin && esVenta && (
           <>
             <span className="text-[11px] px-2 py-1 rounded-full font-medium" style={{ backgroundColor: facturada ? "#E9F7EF" : "#FBEAEA", color: facturada ? "#15803D" : "#B91C1C" }}>
               {facturada ? "Facturada" : "Sin facturar"}
@@ -9000,13 +9009,18 @@ function DepositoView({ equipos, recuperables, playa, muestras, productos, venta
 
   // El total agregado de todas las categorías juntas no le sirve a depósito para el día a día
   // (no es accionable, mezcla aires con termos con cocinas) y confunde — queda solo para admin.
+  // Depósito (rol no admin) no debe ver plata en ningún lado de este panel — ni el total en
+  // dólares de cada tarjeta, ni las tarjetas que lo llevarían a pantallas fuera de su alcance
+  // (Muestras, Repuestos → Catálogo). Solo cantidades y, para admin, la valorización en U$S.
   const cardsActivos = [
     ...(esAdmin ? [{ label: "Equipos totales activos", value: totalUnidades, icon: Package, tab: "equipos", valor: valorActivos }] : []),
     { label: "Zona de playa (sin clasificar)", value: totalPlaya, icon: Inbox, tab: "playa", valor: null },
     { label: "Stock vendible", value: sumCantidad(vendible), icon: ArrowDownToLine, tab: "equipos", valor: valorVendible },
     { label: "Banco de recuperables", value: sumCantidad(recuperables), icon: Wrench, tab: "recuperables", valor: valorRecuperables },
-    { label: "Muestras", value: sumCantidad(muestras), icon: Star, tab: "muestras", valor: valorMuestras },
-    { label: "Repuestos (unidades)", value: totalRepuestos, icon: Boxes, tab: "catalogo:repuestos", valor: valorRepuestos },
+    ...(esAdmin ? [
+      { label: "Muestras", value: sumCantidad(muestras), icon: Star, tab: "muestras", valor: valorMuestras },
+      { label: "Repuestos (unidades)", value: totalRepuestos, icon: Boxes, tab: "catalogo:repuestos", valor: valorRepuestos },
+    ] : []),
   ];
   const cardsHistorico = [
     { label: "Vendidos y retirados", value: totalVendido, icon: CheckCircle2, tab: "movimientos", valor: valorVendido },
@@ -9023,7 +9037,7 @@ function DepositoView({ equipos, recuperables, playa, muestras, productos, venta
         {cardsActivos.map((c) => (
           <StatCard
             key={c.label} label={c.label} value={c.value} icon={c.icon} onClick={() => onNavigate(c.tab)}
-            extra={c.valor ? <ValorizacionResumen v={c.valor} compacto /> : <p className="text-[11px] mt-1" style={{ color: MUTED }}>Sin costo (no identificado todavía)</p>}
+            extra={!esAdmin ? null : c.valor ? <ValorizacionResumen v={c.valor} compacto /> : <p className="text-[11px] mt-1" style={{ color: MUTED }}>Sin costo (no identificado todavía)</p>}
           />
         ))}
       </div>
@@ -9034,7 +9048,7 @@ function DepositoView({ equipos, recuperables, playa, muestras, productos, venta
           <div key={c.label} style={{ opacity: 0.75 }}>
             <StatCard
               label={c.label} value={c.value} icon={c.icon} onClick={() => onNavigate(c.tab)} tint="#F1F5F9"
-              extra={c.valor ? <ValorizacionResumen v={c.valor} compacto /> : null}
+              extra={!esAdmin ? null : c.valor ? <ValorizacionResumen v={c.valor} compacto /> : null}
             />
           </div>
         ))}
@@ -9563,7 +9577,7 @@ function PlayaView({ playa, productosRepuestos, query, onQuery, onNew, onDerivar
   );
 }
 
-function RecuperablesView({ recuperables, productos, query, onQuery, onUpdateEstado, onUpdateField }) {
+function RecuperablesView({ recuperables, productos, query, onQuery, onUpdateEstado, onUpdateField, esAdmin }) {
   const filtered = recuperables.filter((e) => {
     const q = query.toLowerCase();
     return !q || [e.codigo, e.modelo].some((v) => (v || "").toLowerCase().includes(q));
@@ -9578,7 +9592,7 @@ function RecuperablesView({ recuperables, productos, query, onQuery, onUpdateEst
         <div>
           <h2 className="text-xl font-bold" style={{ color: INK }}>Banco de recuperables</h2>
           <p className="text-sm mt-0.5" style={{ color: MUTED }}>Equipos en reparación, pendientes o reservados como unidad de rescate.</p>
-          <ValorizacionResumen v={valorizarEquipos(filtered, productos)} />
+          {esAdmin && <ValorizacionResumen v={valorizarEquipos(filtered, productos)} />}
         </div>
         <SearchBox value={query} onChange={onQuery} />
       </div>

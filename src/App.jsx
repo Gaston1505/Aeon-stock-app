@@ -15372,8 +15372,8 @@ function ListaConteoCiego({ items, productos, query, onQuery, campo, onGuardar, 
               </button>
             )}
             {onDescargarPapel && (
-              <button type="button" onClick={onDescargarPapel} title="Descargar hoja de conteo (PDF)">
-                <Download size={15} style={{ color: ACCENT }} />
+              <button type="button" onClick={onDescargarPapel} title="Descargar hoja de conteo (PDF)" className="text-xs px-2.5 py-1.5 rounded-md border inline-flex items-center gap-1.5" style={{ borderColor: BORDER, color: ACCENT }}>
+                <Download size={14} /> Descargar PDF
               </button>
             )}
           </div>

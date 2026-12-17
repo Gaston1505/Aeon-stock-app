@@ -15655,7 +15655,7 @@ function AuditoriaStockView({
 // ---------- Cotizaciones ----------
 const FECHA_ENTREGA_DEFAULT = "Una vez aprobado el presupuesto la entrega se concreta de 150 a 200 dias";
 const OBS_DEFAULT = "Productos a retirar de depósito.";
-const DEPOSITO_UBICACION_MAPS_URL = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent("PCWW+5RX, Asunción 001509");
+const DEPOSITO_UBICACION_MAPS_URL = "https://maps.app.goo.gl/rfhwoxQQjk2xS8cCA";
 
 // Busca la cotización más reciente para el mismo cliente + misma obra (cualquier categoría) —
 // para poder preguntar, al guardar una nueva, si es una revisión de esa (mismo hilo, nueva

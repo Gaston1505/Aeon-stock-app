@@ -365,6 +365,20 @@ async function compartirArchivo(bytes, filename, texto) {
   return false;
 }
 
+// Compartir solo texto (sin archivo adjunto) — para cosas como el link de ubicación del depósito,
+// que el cliente tiene que poder tocar y que le abra directo Google Maps.
+async function compartirTexto(texto, titulo) {
+  try {
+    if (navigator.share) {
+      await navigator.share({ title: titulo, text: texto });
+      return;
+    }
+  } catch (e) {
+    if (e && e.name === "AbortError") return; // el usuario cerró el selector sin elegir nada
+  }
+  window.open(`https://wa.me/?text=${encodeURIComponent(texto)}`, "_blank");
+}
+
 // Remito y factura se guardan como data URL (foto o PDF, lo que haya subido el usuario) — para
 // compartirlos hay que decodificarlos a bytes y armar un nombre de archivo con la extensión que
 // corresponda, y si el dispositivo no tiene panel de compartir nativo, descargarlos directo (mismo
@@ -5332,6 +5346,14 @@ export default function App() {
             >
               <Send size={16} />
               {descargandoId === "Datos_Bancarios_Quantum.jpeg" ? "Generando..." : "Datos bancarios"}
+            </button>
+            <button
+              onClick={() => compartirTexto(`Ubicación del depósito — AEON Home Tech: ${DEPOSITO_UBICACION_MAPS_URL}`, "Ubicación del depósito — AEON Home Tech")}
+              className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-left"
+              style={{ color: MUTED }}
+            >
+              <Send size={16} />
+              Ubicación del depósito
             </button>
           </nav>
           <div className="px-4 py-3 border-t" style={{ borderColor: BORDER }}>
@@ -15633,6 +15655,7 @@ function AuditoriaStockView({
 // ---------- Cotizaciones ----------
 const FECHA_ENTREGA_DEFAULT = "Una vez aprobado el presupuesto la entrega se concreta de 150 a 200 dias";
 const OBS_DEFAULT = "Productos a retirar de depósito.";
+const DEPOSITO_UBICACION_MAPS_URL = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent("PCWW+5RX, Asunción 001509");
 
 // Busca la cotización más reciente para el mismo cliente + misma obra (cualquier categoría) —
 // para poder preguntar, al guardar una nueva, si es una revisión de esa (mismo hilo, nueva

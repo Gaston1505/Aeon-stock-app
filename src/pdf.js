@@ -343,6 +343,12 @@ export async function generateCotizacionPdf(cotizacion, productos = []) {
   text("Cliente:", MARGIN + 4, y - 11, { bold: true, size: 8 });
   text(cotizacion.cliente || "", MARGIN + 60, y - 11, { size: 8 });
   y -= rowH;
+  if (cotizacion.clienteRuc) {
+    rect(MARGIN, y - rowH, CONTENT_W, rowH, { border: BORDER });
+    text("RUC:", MARGIN + 4, y - 11, { bold: true, size: 8 });
+    text(cotizacion.clienteRuc, MARGIN + 60, y - 11, { size: 8 });
+    y -= rowH;
+  }
   rect(MARGIN, y - rowH, CONTENT_W, rowH, { border: BORDER });
   text("Obra:", MARGIN + 4, y - 11, { bold: true, size: 8 });
   text(cotizacion.obra || "", MARGIN + 60, y - 11, { size: 8 });

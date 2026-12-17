@@ -121,8 +121,12 @@ export async function generateCotizacionExcelBuffer(cotizacion) {
   sheet.getRow(r).height = 22;
   r += 1;
 
-  // Cliente / Obra
-  [["Cliente:", cotizacion.cliente || ""], ["Obra:", cotizacion.obra || ""]].forEach(([label, value]) => {
+  // Cliente / RUC / Obra
+  [
+    ["Cliente:", cotizacion.cliente || ""],
+    ...(cotizacion.clienteRuc ? [["RUC:", cotizacion.clienteRuc]] : []),
+    ["Obra:", cotizacion.obra || ""],
+  ].forEach(([label, value]) => {
     const labelCell = sheet.getCell(r, 1);
     labelCell.value = label;
     styleCell(labelCell, { bold: true });

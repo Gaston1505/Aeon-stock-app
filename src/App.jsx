@@ -4890,6 +4890,27 @@ export default function App() {
     return productos.filter((p) => !q || [p.nombre, p.categoria].some((v) => (v || "").toLowerCase().includes(q)));
   }, [productos, query]);
 
+  // Mismo cálculo que usa CatalogoView para mostrar stock/comprometido en cada tarjeta — hace
+  // falta acá también para el resultado de "Buscar por escaneo" (EscanearProductoForm), que vive
+  // en un Drawer fuera de CatalogoView.
+  const stockPorModeloEscaneo = useMemo(() => {
+    const mapa = new Map();
+    for (const e of equipos) {
+      if (e.estado === "Vendido" || e.estado === "Dado de baja") continue;
+      mapa.set(e.modelo, (mapa.get(e.modelo) || 0) + (Number(e.cantidad) || 1));
+    }
+    return mapa;
+  }, [equipos]);
+  const comprometidoPorModeloEscaneo = useMemo(() => {
+    const mapa = new Map();
+    for (const e of equipos) {
+      if (e.estado === "Vendido" || e.estado === "Dado de baja") continue;
+      const comp = Number(e.comprometido) || 0;
+      if (comp > 0) mapa.set(e.modelo, (mapa.get(e.modelo) || 0) + comp);
+    }
+    return mapa;
+  }, [equipos]);
+
   const filteredCotizaciones = useMemo(() => {
     const q = query.toLowerCase();
     return cotizaciones.filter((c) => !q || [c.cliente, c.obra, c.categoria].some((v) => (v || "").toLowerCase().includes(q)));
@@ -5545,9 +5566,14 @@ export default function App() {
             onNew={() => setDrawer("movimiento")}
             newLabel="Nueva salida"
             extraActions={
-              <SecondaryButton onClick={() => setDrawer("salida-cotizacion")}>
-                <PackageCheck size={14} /> Generar desde cotización
-              </SecondaryButton>
+              <>
+                <SecondaryButton onClick={() => setDrawer("escanear-equipo")}>
+                  <ScanLine size={14} /> Buscar por escaneo
+                </SecondaryButton>
+                <SecondaryButton onClick={() => setDrawer("salida-cotizacion")}>
+                  <PackageCheck size={14} /> Generar desde cotización
+                </SecondaryButton>
+              </>
             }
           >
             <SolicitudesPendientesBox
@@ -5664,6 +5690,7 @@ export default function App() {
             onCompartirFichasProductos={handleCompartirFichasProductos}
             descargandoId={descargandoId}
             pdfError={pdfError}
+            onEscanear={() => setDrawer("escanear-producto")}
           />
         )}
 
@@ -5884,6 +5911,18 @@ export default function App() {
           onSalida={addMovimiento}
           onReubicar={reubicarEquipoPorEscaneo}
           onEnviarPlaya={enviarEquipoAPlayaPorEscaneo}
+          onClose={() => setDrawer(null)}
+        />
+      </Drawer>
+      <Drawer open={drawer === "escanear-producto"} onClose={() => setDrawer(null)} title="Buscar producto por escaneo">
+        <EscanearProductoForm
+          productos={productos}
+          stockPorModelo={stockPorModeloEscaneo} comprometidoPorModelo={comprometidoPorModeloEscaneo}
+          matrizCostos={matrizCostosEfectiva}
+          onEdit={(p) => { setProductoEditando(p); setDrawer("producto"); }}
+          onDelete={deleteProducto}
+          onQuitarFicha={quitarFichaTecnica}
+          onQuitarDiagrama={quitarDiagramaConexion}
           onClose={() => setDrawer(null)}
         />
       </Drawer>
@@ -11260,6 +11299,150 @@ function ReubicarEquipoForm({ equipo, onEnviarPlaya, onCambiarEstado, onVolver }
   );
 }
 
+// Escaneo de solo lectura para Catálogo: a diferencia de EscanearEquipoForm (que busca un
+// equipo con serie y ofrece darle salida), acá se busca un producto del catálogo por su código
+// — para verificar que la ficha esté bien cargada, sin ninguna acción asociada.
+function EscanearProductoForm({ productos, stockPorModelo, comprometidoPorModelo, matrizCostos, onEdit, onDelete, onQuitarFicha, onQuitarDiagrama, onClose }) {
+  const [scanInput, setScanInput] = useState("");
+  const [producto, setProducto] = useState(null);
+  const [error, setError] = useState("");
+
+  const [camaraActiva, setCamaraActiva] = useState(false);
+  const [camaraError, setCamaraError] = useState("");
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const detectorRef = useRef(null);
+  const intervalRef = useRef(null);
+
+  const detenerCamara = () => {
+    if (intervalRef.current) { clearInterval(intervalRef.current); intervalRef.current = null; }
+    if (streamRef.current) { streamRef.current.getTracks().forEach((t) => t.stop()); streamRef.current = null; }
+    setCamaraActiva(false);
+  };
+
+  // La etiqueta de la caja trae código + 6 dígitos de serial (parsearSerial) — pero también
+  // se acepta el código solo (tipeado a mano, o una pistola apuntando al código sin serial).
+  const buscar = (valor) => {
+    const v = (valor || "").trim();
+    if (!v) return;
+    const parsed = parsearSerial(v, productos);
+    if (parsed) {
+      setError("");
+      detenerCamara();
+      setProducto(parsed.producto);
+      return;
+    }
+    const clave = claveCodigo(v);
+    const directo = productos.find((p) => claveCodigo(p.nombre) === clave);
+    if (directo) {
+      setError("");
+      detenerCamara();
+      setProducto(directo);
+      return;
+    }
+    setError(`No se encontró ningún producto con el código "${v}".`);
+  };
+
+  const registrarScan = () => { buscar(scanInput); setScanInput(""); };
+  const handleKeyDown = (e) => { if (e.key === "Enter") { e.preventDefault(); registrarScan(); } };
+
+  const iniciarCamara = async () => {
+    setCamaraError("");
+    if (!("BarcodeDetector" in window)) {
+      setCamaraError("Este navegador no soporta lectura de códigos por cámara (probá con Chrome en Android). Usá la pistola o escribí el código a mano.");
+      return;
+    }
+    try {
+      detectorRef.current = new window.BarcodeDetector({ formats: FORMATOS_BARCODE });
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+      streamRef.current = stream;
+      setCamaraActiva(true);
+    } catch (err) {
+      setCamaraError("No se pudo acceder a la cámara. Revisá que le hayas dado permiso al navegador.");
+    }
+  };
+
+  useEffect(() => {
+    if (!camaraActiva || !streamRef.current || !videoRef.current || !detectorRef.current) return;
+    const video = videoRef.current;
+    video.srcObject = streamRef.current;
+    video.play().catch(() => {});
+    intervalRef.current = setInterval(async () => {
+      if (video.readyState < 2) return;
+      try {
+        const codigos = await detectorRef.current.detect(video);
+        if (codigos.length > 0) buscar(codigos[0].rawValue);
+      } catch (e) {
+        // Cuadro no decodificable — se sigue intentando en el próximo ciclo.
+      }
+    }, 350);
+    return () => { if (intervalRef.current) { clearInterval(intervalRef.current); intervalRef.current = null; } };
+  }, [camaraActiva]);
+
+  useEffect(() => () => { if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop()); }, []);
+
+  const escanearOtro = () => { setProducto(null); setError(""); };
+
+  if (producto) {
+    return (
+      <div>
+        <ProductoCard
+          p={producto}
+          onEdit={onEdit}
+          onDelete={(p) => { onDelete(p); onClose(); }}
+          onQuitarFicha={onQuitarFicha}
+          onQuitarDiagrama={onQuitarDiagrama}
+          stockEquipo={stockPorModelo.get(producto.nombre)}
+          comprometidoEquipo={comprometidoPorModelo.get(producto.nombre)}
+          matrizCostos={matrizCostos}
+        />
+        <div className="mt-3">
+          <SecondaryButton onClick={escanearOtro}><ScanLine size={14} /> Escanear otro</SecondaryButton>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <div className="flex items-center gap-1 mb-2">
+        <p className="text-base font-bold" style={{ color: ACCENT }}>Escanear producto</p>
+        <InfoTip>
+          <p><strong>1.</strong> Tocá "Escanear con la cámara" y aceptá el permiso, o usá la pistola lectora.</p>
+          <p><strong>2.</strong> Apuntá al código de barras de la caja o etiqueta del producto.</p>
+          <p><strong>3.</strong> Te muestra su ficha completa del catálogo para revisar que esté bien cargada.</p>
+          <p style={{ color: MUTED }}>Sin cámara compatible podés escribir el código a mano acá abajo y Enter.</p>
+        </InfoTip>
+      </div>
+      <div className="mb-2">
+        {!camaraActiva ? (
+          <SecondaryButton onClick={iniciarCamara}><Camera size={14} /> Escanear con la cámara</SecondaryButton>
+        ) : (
+          <SecondaryButton onClick={detenerCamara}><X size={14} /> Cerrar cámara</SecondaryButton>
+        )}
+      </div>
+      {camaraError && <p className="text-xs mb-2" style={{ color: "#B45309" }}>{camaraError}</p>}
+      {camaraActiva && (
+        <div className="mb-3 rounded-lg overflow-hidden border" style={{ borderColor: BORDER }}>
+          <video ref={videoRef} muted playsInline className="w-full" style={{ maxHeight: 260, backgroundColor: "#000" }} />
+        </div>
+      )}
+      <Field label="Código del producto">
+        <input
+          autoFocus
+          value={scanInput}
+          onChange={(e) => setScanInput(e.target.value)}
+          onKeyDown={handleKeyDown}
+          placeholder="Apuntá la pistola acá y escaneá — o tipeá el código y Enter"
+          className="w-full text-sm px-3 py-2 rounded-md border outline-none"
+          style={{ borderColor: BORDER, color: INK }}
+        />
+      </Field>
+      {error && <p className="text-xs mb-2" style={{ color: "#B91C1C" }}>{error}</p>}
+    </div>
+  );
+}
+
 // Estados de equipo desde los que se puede despachar una venta (coincide con las categorías
 // "vendible" y "vendible_desc" de CATEGORIAS_ORIGEN).
 const ESTADOS_EQUIPO_VENDIBLE = ["En depósito", "Apto para venta", "Apto para venta con descuento"];
@@ -13867,7 +14050,7 @@ function TablaCombinacionesMultiSplit({ productos }) {
   );
 }
 
-function CatalogoView({ productos, productosTodos, matrizCostos, onAplicarPrecios, equipos, query, onQuery, onNew, onEdit, onDelete, onQuitarFicha, onQuitarDiagrama, onImportar, importando, importResultado, modoInicial, onCompartirFichasProductos, descargandoId, pdfError }) {
+function CatalogoView({ productos, productosTodos, matrizCostos, onAplicarPrecios, equipos, query, onQuery, onNew, onEdit, onDelete, onQuitarFicha, onQuitarDiagrama, onImportar, importando, importResultado, modoInicial, onCompartirFichasProductos, descargandoId, pdfError, onEscanear }) {
   const fileInputRef = useRef(null);
   const [modo, setModo] = useState(modoInicial === "repuestos" ? "repuestos" : "productos"); // "productos" | "repuestos" — carpetas totalmente separadas
   const [catTab, setCatTab] = useState(CATALOGO_TABS[0].key);
@@ -13992,6 +14175,7 @@ function CatalogoView({ productos, productosTodos, matrizCostos, onAplicarPrecio
               {fabricasAires.map((f) => <option key={f} value={f}>Aires: solo {f}</option>)}
             </Select>
           )}
+          <SecondaryButton onClick={onEscanear}><ScanLine size={14} /> Buscar por escaneo</SecondaryButton>
           <SecondaryButton onClick={() => setVerListaPrecios((v) => !v)}><FileText size={14} /> Lista de precios</SecondaryButton>
           <SecondaryButton onClick={() => setVerListadoProductos((v) => !v)}><List size={14} /> Listado de productos</SecondaryButton>
           <SecondaryButton onClick={() => setVerMetricas((v) => !v)}><Calculator size={14} /> Precios según métricas</SecondaryButton>

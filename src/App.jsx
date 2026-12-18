@@ -24023,17 +24023,16 @@ function defaultCostoServicePorEquipo(modelo) {
   return regla ? { montoCliente: regla.montoCliente, montoInstalador: regla.montoInstalador } : { montoCliente: "", montoInstalador: "" };
 }
 // El margen de AEON en cada service no depende solo del tipo de equipo sino de QUIÉN lo hizo: una
-// empresa y un técnico independiente le cobran distinto a AEON por el mismo trabajo. Esto solo
-// sugiere el monto a la instaladora (lo que AEON paga) — el monto al cliente sigue a mano, varía
-// por capacidad/dificultad del aire. Confirmado por Gastón el 2026-12-18: Luis Leguizamón (técnico
-// independiente) cobra Gs. 300.000 por equipo; Delta SRL (empresa) Gs. 200.000 por equipo.
+// empresa y un técnico independiente le cobran distinto a AEON por el mismo trabajo. Confirmado por
+// Gastón el 2026-12-18: al cliente se le cobra Gs. 330.000 por equipo tanto con Luis Leguizamón
+// (técnico independiente) como con Delta SRL (empresa) — lo que cambia es el costo a la
+// instaladora: Gs. 300.000 con Luis (margen AEON 30.000) y Gs. 200.000 con Delta (margen 130.000).
 const DEFAULTS_COSTO_POR_REALIZADOR = [
-  { nombre: "Luis Leguizamón", match: /luis\s*legui/i, montoInstalador: 300000 },
-  { nombre: "Delta SRL", match: /delta/i, montoInstalador: 200000 },
+  { nombre: "Luis Leguizamón", match: /luis\s*legui/i, montoCliente: 330000, montoInstalador: 300000 },
+  { nombre: "Delta SRL", match: /delta/i, montoCliente: 330000, montoInstalador: 200000 },
 ];
-function defaultMontoInstaladorPorRealizador(realizadoPor) {
-  const regla = DEFAULTS_COSTO_POR_REALIZADOR.find((r) => r.match.test(realizadoPor || ""));
-  return regla ? regla.montoInstalador : null;
+function defaultCostoPorRealizador(realizadoPor) {
+  return DEFAULTS_COSTO_POR_REALIZADOR.find((r) => r.match.test(realizadoPor || "")) || null;
 }
 // Costo al cliente / a la instaladora de cada service, desglosado por equipo (un depto puede
 // tener 2 o 3 aires, cada uno con su propio costo) — para poder facturarle al cliente el detalle
@@ -24078,8 +24077,13 @@ const fmtGsInput = (v) => {
 function CampoRealizadoPor({ value, onChange, setCostos }) {
   const aplicar = (valor) => {
     onChange(valor);
-    const def = defaultMontoInstaladorPorRealizador(valor);
-    if (def != null) setCostos((prev) => prev.map((c) => (c.montoInstalador ? c : { ...c, montoInstalador: String(def) })));
+    const def = defaultCostoPorRealizador(valor);
+    if (def) {
+      setCostos((prev) => prev.map((c) => ({
+        montoCliente: c.montoCliente ? c.montoCliente : String(def.montoCliente),
+        montoInstalador: c.montoInstalador ? c.montoInstalador : String(def.montoInstalador),
+      })));
+    }
   };
   return (
     <Field label="Realizado por (técnico/empresa)">

@@ -24022,6 +24022,19 @@ function defaultCostoServicePorEquipo(modelo) {
   const regla = DEFAULTS_COSTO_SERVICE.find((r) => r.match.test(modelo || ""));
   return regla ? { montoCliente: regla.montoCliente, montoInstalador: regla.montoInstalador } : { montoCliente: "", montoInstalador: "" };
 }
+// El margen de AEON en cada service no depende solo del tipo de equipo sino de QUIÉN lo hizo: una
+// empresa y un técnico independiente le cobran distinto a AEON por el mismo trabajo. Esto solo
+// sugiere el monto a la instaladora (lo que AEON paga) — el monto al cliente sigue a mano, varía
+// por capacidad/dificultad del aire. Confirmado por Gastón el 2026-12-18: Luis Leguizamón (técnico
+// independiente) cobra Gs. 300.000 por equipo; Delta SRL (empresa) Gs. 200.000 por equipo.
+const DEFAULTS_COSTO_POR_REALIZADOR = [
+  { nombre: "Luis Leguizamón", match: /luis\s*legui/i, montoInstalador: 300000 },
+  { nombre: "Delta SRL", match: /delta/i, montoInstalador: 200000 },
+];
+function defaultMontoInstaladorPorRealizador(realizadoPor) {
+  const regla = DEFAULTS_COSTO_POR_REALIZADOR.find((r) => r.match.test(realizadoPor || ""));
+  return regla ? regla.montoInstalador : null;
+}
 // Costo al cliente / a la instaladora de cada service, desglosado por equipo (un depto puede
 // tener 2 o 3 aires, cada uno con su propio costo) — para poder facturarle al cliente el detalle
 // equipo por equipo y que el total salga de sumar esas líneas, no de un monto único a ojo.
@@ -24057,6 +24070,26 @@ const fmtGsInput = (v) => {
   const n = Number(soloDigitos(v));
   return n ? n.toLocaleString("es-PY") : "";
 };
+// Quién hizo el service (empresa o técnico): registro histórico para el caso de un reclamo futuro,
+// y además dispara el monto por defecto a la instaladora de DEFAULTS_COSTO_POR_REALIZADOR cuando el
+// nombre coincide con uno conocido. Se usa tanto al marcar hecha una visita programada como al
+// cargar un service directo — en los dos casos el callback de costos recibe la función "setCostos"
+// de React para no duplicar la lógica de "solo completar las líneas que todavía están vacías".
+function CampoRealizadoPor({ value, onChange, setCostos }) {
+  const aplicar = (valor) => {
+    onChange(valor);
+    const def = defaultMontoInstaladorPorRealizador(valor);
+    if (def != null) setCostos((prev) => prev.map((c) => (c.montoInstalador ? c : { ...c, montoInstalador: String(def) })));
+  };
+  return (
+    <Field label="Realizado por (técnico/empresa)">
+      <TextInput list="realizadores-service" value={value} onChange={(e) => aplicar(e.target.value)} placeholder="Ej: Luis Leguizamón" />
+      <datalist id="realizadores-service">
+        {DEFAULTS_COSTO_POR_REALIZADOR.map((r) => <option key={r.nombre} value={r.nombre} />)}
+      </datalist>
+    </Field>
+  );
+}
 function CostosPorEquipoLineas({ equipos, costos, onChange }) {
   const set = (i, patch) => onChange(costos.map((c, j) => (j === i ? { ...c, ...patch } : c)));
   const totalCliente = costos.reduce((acc, c) => acc + (Number(c.montoCliente) || 0), 0);
@@ -24202,6 +24235,7 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
   const [fechaHecho, setFechaHecho] = useState(entrada.fechaHecho || todayISO());
   const [informe, setInforme] = useState(entrada.informe || "");
   const [costos, setCostos] = useState(() => costosPorEquipoIniciales(entrada, equipos));
+  const [realizadoPor, setRealizadoPor] = useState(entrada.realizadoPor || "");
   const [garantiaTexto, setGarantiaTexto] = useState(entrada.garantiaTexto ?? defaultsReciboServicio(entrada.hito).garantiaTexto);
   const [proximoServicioTexto, setProximoServicioTexto] = useState(entrada.proximoServicioTexto ?? defaultsReciboServicio(entrada.hito).proximoServicioTexto);
   // A quién se le hace la factura: por defecto el mismo cliente (inquilino/dueño del depto) — si
@@ -24228,6 +24262,7 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
     setFechaHecho(entrada.fechaHecho || todayISO());
     setInforme(entrada.informe || "");
     setCostos(costosPorEquipoIniciales(entrada, equipos));
+    setRealizadoPor(entrada.realizadoPor || "");
     setGarantiaTexto(entrada.garantiaTexto ?? defaultsReciboServicio(entrada.hito).garantiaTexto);
     setProximoServicioTexto(entrada.proximoServicioTexto ?? defaultsReciboServicio(entrada.hito).proximoServicioTexto);
     setFacturarA(entrada.facturarA || "mismoCliente");
@@ -24242,7 +24277,7 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
     setOcupado(true);
     const costosPorEquipo = costos.map((c) => ({ montoCliente: Number(c.montoCliente) || 0, montoInstalador: Number(c.montoInstalador) || 0 }));
     await onMarcarHecha({
-      fechaHecho, informe: informe.trim(), costosPorEquipo,
+      fechaHecho, informe: informe.trim(), costosPorEquipo, realizadoPor: realizadoPor.trim(),
       equipos, // foto fija de los equipos realmente costeados en este service (ver nota de "equipos" arriba)
       montoCliente: costosPorEquipo.reduce((acc, c) => acc + c.montoCliente, 0),
       montoInstalador: costosPorEquipo.reduce((acc, c) => acc + c.montoInstalador, 0),
@@ -24360,6 +24395,7 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
         <p className="mt-0.5 flex items-center gap-2 flex-wrap" style={{ color: MUTED }}>
           <span>
             Cliente {fmtGs(entrada.montoCliente)} · Instaladora {fmtGs(entrada.montoInstalador)} · Ganancia AEON {fmtGs(gananciaAeonService(entrada.montoCliente, entrada.montoInstalador))}
+            {entrada.realizadoPor ? <> · Realizado por <b style={{ color: INK }}>{entrada.realizadoPor}</b></> : <> · <span style={{ color: "#B45309" }}>falta cargar quién lo hizo</span></>}
           </span>
           {onMarcarPago && (entrada.montoCliente > 0) && (
             entrada.pagado ? (
@@ -24391,6 +24427,7 @@ function UnidadVisitaRow({ entrada, edificioNombre, productos, unidades, onMarca
               <Field label="Informe del técnico"><TextInput value={informe} onChange={(e) => setInforme(e.target.value)} placeholder="Ej: limpieza de filtros, carga de gas OK" /></Field>
             </div>
           </div>
+          <CampoRealizadoPor value={realizadoPor} onChange={setRealizadoPor} setCostos={setCostos} />
           <CostosPorEquipoLineas equipos={equipos} costos={costos} onChange={setCostos} />
           <p className="text-[11px] font-semibold uppercase tracking-wide mt-1 mb-1" style={{ color: MUTED }}>Facturación</p>
           <Field label="Contacto de este service">
@@ -24447,6 +24484,7 @@ function ServiceRealizadoDirectoForm({ unidad, onGuardar, onCancelar }) {
     const def = defaultCostoServicePorEquipo(eq.modelo);
     return { montoCliente: def.montoCliente ? String(def.montoCliente) : "", montoInstalador: def.montoInstalador ? String(def.montoInstalador) : "" };
   }));
+  const [realizadoPor, setRealizadoPor] = useState("");
   const [ocupado, setOcupado] = useState(false);
   const [msg, setMsg] = useState(null);
   const esFutura = fechaHecho > todayISO();
@@ -24458,7 +24496,7 @@ function ServiceRealizadoDirectoForm({ unidad, onGuardar, onCancelar }) {
       } else {
         const costosPorEquipo = costos.map((c) => ({ montoCliente: Number(c.montoCliente) || 0, montoInstalador: Number(c.montoInstalador) || 0 }));
         await onGuardar({
-          fechaHecho, informe: informe.trim(), costosPorEquipo,
+          fechaHecho, informe: informe.trim(), costosPorEquipo, realizadoPor: realizadoPor.trim(),
           montoCliente: costosPorEquipo.reduce((acc, c) => acc + c.montoCliente, 0),
           montoInstalador: costosPorEquipo.reduce((acc, c) => acc + c.montoInstalador, 0),
         });
@@ -24495,7 +24533,10 @@ function ServiceRealizadoDirectoForm({ unidad, onGuardar, onCancelar }) {
           </p>
         </>
       ) : (
-        <CostosPorEquipoLineas equipos={equipos} costos={costos} onChange={setCostos} />
+        <>
+          <CampoRealizadoPor value={realizadoPor} onChange={setRealizadoPor} setCostos={setCostos} />
+          <CostosPorEquipoLineas equipos={equipos} costos={costos} onChange={setCostos} />
+        </>
       )}
       <div className="flex gap-2 mt-2">
         <PrimaryButton onClick={guardar} disabled={ocupado}>{ocupado ? "Guardando..." : esFutura ? "Agendar" : "Guardar"}</PrimaryButton>

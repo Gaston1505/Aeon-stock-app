@@ -38,6 +38,13 @@ const LEGAL_TEXT =
   "hasta un total de treinta y seis (36) meses, siempre que el equipo sea sometido a los servicios de mantenimiento " +
   "oficial programados antes de los doce (12) y veinticuatro (24) meses desde la fecha de entrega.";
 
+// Para el certificado corto: deja aclarado, sin entrar en el detalle de artículos del certificado
+// completo, que la garantía no cubre la instalación ni fallas originadas por una instalación
+// incorrecta — útil sobre todo cuando el equipo se vendió sin instalación de AEON.
+const CLAUSULA_INSTALACION_CORTA =
+  "La garantía es válida siempre que el equipo haya sido instalado correctamente por personal calificado; no cubre " +
+  "la instalación en sí ni daños derivados de una instalación incorrecta.";
+
 // Texto de la cotización (no del certificado de garantía) — acá sí corresponde mencionar precio
 // en dólares y vigencia (editable por cotización, 30 días por defecto), porque todavía es una
 // cotización. La cláusula de instalación depende de si esta cotización puntual la incluye — si
@@ -1203,7 +1210,7 @@ export async function generateGarantiaPdf(venta) {
 
   // Texto legal
   ensureSpace(60);
-  const legalLines = wrapText(font, LEGAL_TEXT, 6.5, CONTENT_W - 10);
+  const legalLines = wrapText(font, `${LEGAL_TEXT} ${CLAUSULA_INSTALACION_CORTA}`, 6.5, CONTENT_W - 10);
   const legalH = legalLines.length * 8 + 8;
   rect(MARGIN, y - legalH, CONTENT_W, legalH, { border: BORDER });
   legalLines.forEach((line, i) => text(line, MARGIN + 4, y - 10 - i * 8, { size: 6.5 }));

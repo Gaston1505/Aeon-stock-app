@@ -599,12 +599,14 @@ export function fmtFecha(iso) {
 }
 
 // El service de mantenimiento postventa lo hace una empresa instaladora tercerizada (ej. Delta
-// SRL): se le cobra al cliente un monto, se le paga a la instaladora un costo menor, y la
-// diferencia se reparte mitad y mitad entre AEON y la instaladora — esta es la parte que queda
-// para AEON. Vive acá (no en App.jsx) para que postventaExcel.js la reuse en vez de duplicarla a
-// mano — si un día cambia la fórmula de reparto, se actualiza en un solo lugar.
+// SRL) o un técnico independiente (ej. Luis Leguizamón): se le cobra al cliente un monto, se le
+// paga a la instaladora/técnico un costo menor (ya acordado de antemano, ver
+// DEFAULTS_COSTO_POR_REALIZADOR en App.jsx), y toda la diferencia queda para AEON — no se reparte
+// más nada con quien hizo el service. Confirmado por Gastón el 2026-12-18 (antes se dividía mitad y
+// mitad, eso ya no aplica). Vive acá (no en App.jsx) para que postventaExcel.js la reuse en vez de
+// duplicarla a mano — si un día cambia la fórmula de reparto, se actualiza en un solo lugar.
 export function gananciaAeonService(montoCliente, montoInstalador) {
-  return ((Number(montoCliente) || 0) - (Number(montoInstalador) || 0)) / 2;
+  return (Number(montoCliente) || 0) - (Number(montoInstalador) || 0);
 }
 
 // Nombre de archivo a prueba de WhatsApp/Android: sin tildes ni eñes, porque viajan rotos (ej.

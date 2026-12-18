@@ -1914,7 +1914,9 @@ function StatusBadge({ estado }) {
 function SolicitudesPendientesBox({ solicitudes, tipo, esAdmin, uid, onAprobar, onRechazar }) {
   const relevantes = solicitudes
     .filter((s) => s.tipo === tipo)
-    .filter((s) => esAdmin ? s.estado === "Pendiente" : (s.creadoPorUid === uid && s.estado !== "Aprobada"))
+    // A depósito se le muestra su propio historial reciente (incluidas las aprobadas, para que
+    // vea si se ajustó la cantidad) — a admin, solo lo que todavía tiene que resolver.
+    .filter((s) => esAdmin ? s.estado === "Pendiente" : s.creadoPorUid === uid)
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   if (relevantes.length === 0) return null;
   const badgeEstado = (estado) => {
@@ -1929,24 +1931,48 @@ function SolicitudesPendientesBox({ solicitudes, tipo, esAdmin, uid, onAprobar, 
       </p>
       <div className="divide-y" style={{ borderColor: "#F3D9B8" }}>
         {relevantes.map((s) => (
-          <div key={s.id} className="px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap">
-            <div className="text-xs" style={{ color: INK }}>
-              <CodeTag>{s.payload.codigo}</CodeTag>{" "}
-              {tipo === "entrada" ? `${s.payload.tipo || "Entrada"} · ${s.payload.estadoResultante || ""}` : `${s.payload.categoriaLabel || ""} · cant. ${s.payload.cantidad}`}
-              {esAdmin && s.creadoPorEmail && <span style={{ color: MUTED }}> · pedido por {s.creadoPorEmail}</span>}
-              {!esAdmin && s.estado === "Rechazada" && s.motivoRechazo && <span style={{ color: MUTED }}> · {s.motivoRechazo}</span>}
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {badgeEstado(s.estado)}
-              {esAdmin && (
-                <>
-                  <SecondaryButton onClick={() => onAprobar(s)}>Aprobar</SecondaryButton>
-                  <SecondaryButton onClick={() => onRechazar(s.id)}>Rechazar</SecondaryButton>
-                </>
-              )}
-            </div>
-          </div>
+          <SolicitudRow key={s.id} s={s} tipo={tipo} esAdmin={esAdmin} badgeEstado={badgeEstado} onAprobar={onAprobar} onRechazar={onRechazar} />
         ))}
+      </div>
+    </div>
+  );
+}
+
+// Una fila de SolicitudesPendientesBox, con su propio estado para la cantidad a aprobar — por
+// si lo que realmente salió del depósito no coincide con lo pedido (ver aprobarSolicitud).
+function SolicitudRow({ s, tipo, esAdmin, badgeEstado, onAprobar, onRechazar }) {
+  const esSalida = tipo !== "entrada";
+  const [cantidad, setCantidad] = useState(s.payload.cantidad ?? "");
+  const cantidadDistinta = esSalida && Number(cantidad) !== Number(s.payload.cantidad);
+  return (
+    <div className="px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+      <div className="text-xs" style={{ color: INK }}>
+        <CodeTag>{s.payload.codigo}</CodeTag>{" "}
+        {tipo === "entrada" ? `${s.payload.tipo || "Entrada"} · ${s.payload.estadoResultante || ""}` : `${s.payload.categoriaLabel || ""} · cant. ${s.payload.cantidad}`}
+        {esAdmin && s.creadoPorEmail && <span style={{ color: MUTED }}> · pedido por {s.creadoPorEmail}</span>}
+        {!esAdmin && s.estado === "Rechazada" && s.motivoRechazo && <span style={{ color: MUTED }}> · {s.motivoRechazo}</span>}
+        {!esAdmin && s.estado === "Aprobada" && s.cantidadAprobada != null && (
+          <span style={{ color: MUTED }}> · se aprobó con cant. {s.cantidadAprobada} (pediste {s.cantidadSolicitada})</span>
+        )}
+      </div>
+      <div className="flex items-center gap-2 shrink-0">
+        {badgeEstado(s.estado)}
+        {esAdmin && s.estado === "Pendiente" && (
+          <>
+            {esSalida && (
+              <input
+                type="number" min="0" value={cantidad} onChange={(e) => setCantidad(e.target.value)}
+                title="Cantidad real a aprobar (si difiere de lo pedido)"
+                className="text-xs px-2 py-1.5 rounded-md border"
+                style={{ borderColor: cantidadDistinta ? "#B45309" : BORDER, width: 56 }}
+              />
+            )}
+            <SecondaryButton onClick={() => onAprobar(s, esSalida ? Number(cantidad) : undefined)}>
+              {cantidadDistinta ? "Aprobar cant. ajustada" : "Aprobar"}
+            </SecondaryButton>
+            <SecondaryButton onClick={() => onRechazar(s.id)}>Rechazar</SecondaryButton>
+          </>
+        )}
       </div>
     </div>
   );
@@ -2835,6 +2861,9 @@ export default function App() {
   const [matrizCostos, setMatrizCostos] = useState(null);
   const [query, setQuery] = useState("");
   const [drawer, setDrawer] = useState(null);
+  // Para remontar en limpio el buscador de equipos de "Maestro de equipos" en el rol depósito
+  // (ver tab "equipos" más abajo) después de una acción, ya que ahí no se usa como Drawer.
+  const [resetBuscarEquipo, setResetBuscarEquipo] = useState(0);
   const [gestion, setGestion] = useState(null);
   const [fotoView, setFotoView] = useState(null);
   const [confirmState, setConfirmState] = useState(null);
@@ -3168,10 +3197,21 @@ export default function App() {
   // un admin la aprueba (recién ahí se ejecuta addEntrada/addMovimiento de verdad, con su
   // impacto real en stock). Admin sigue guardando directo, sin pasar por acá.
   const crearSolicitud = (tipo, payload) => addItem(COLLECTIONS.solicitudes, { tipo, estado: "Pendiente", payload });
-  const aprobarSolicitud = (sol) => {
-    if (sol.tipo === "entrada") addEntrada(sol.payload);
-    else addMovimiento(sol.payload);
-    updateItem(COLLECTIONS.solicitudes, sol.id, { estado: "Aprobada" });
+  const aprobarSolicitud = (sol, cantidadAprobada) => {
+    // Lo pedido (ej. al escanear) puede no coincidir con lo que realmente salió del depósito
+    // (venció, faltó stock físico, etc.) — admin puede aprobar con otra cantidad en vez de
+    // tener que rechazar y pedirle a depósito que cargue todo de nuevo. El monto (si hay) se
+    // ajusta en la misma proporción para que el remito no quede con un importe de más.
+    const cantidadOriginal = Number(sol.payload.cantidad) || 0;
+    const ajustada = sol.tipo !== "entrada" && cantidadAprobada != null && Number(cantidadAprobada) !== cantidadOriginal;
+    const payload = !ajustada ? sol.payload : {
+      ...sol.payload,
+      cantidad: Number(cantidadAprobada),
+      ...(sol.payload.monto ? { monto: cantidadOriginal > 0 ? Math.round((Number(sol.payload.monto) / cantidadOriginal) * Number(cantidadAprobada) * 100) / 100 : sol.payload.monto } : {}),
+    };
+    if (sol.tipo === "entrada") addEntrada(payload);
+    else addMovimiento(payload);
+    updateItem(COLLECTIONS.solicitudes, sol.id, { estado: "Aprobada", ...(ajustada ? { cantidadSolicitada: cantidadOriginal, cantidadAprobada: Number(cantidadAprobada) } : {}) });
   };
   const rechazarSolicitud = (id, motivo) => updateItem(COLLECTIONS.solicitudes, id, { estado: "Rechazada", motivoRechazo: motivo || "" });
 
@@ -5485,7 +5525,26 @@ export default function App() {
           />
         )}
 
-        {tab === "equipos" && (
+        {tab === "equipos" && !esAdmin && (
+          // Depósito no puede navegar el listado completo de equipos: contar cuántas filas
+          // coinciden con un modelo le revelaría el stock del sistema y arruinaría el conteo
+          // ciego de Auditoría de stock. Solo puede buscar un equipo puntual (código/serie) y
+          // operar sobre ese, igual que desde el botón "Buscar por escaneo" de antes.
+          <div>
+            <h2 className="text-xl font-bold mb-1" style={{ color: INK }}>Maestro de equipos</h2>
+            <p className="text-sm mb-4" style={{ color: MUTED }}>Buscá el equipo puntual que necesitás, por código interno o N° de serie.</p>
+            <EscanearEquipoForm
+              key={resetBuscarEquipo}
+              equipos={equipos} playa={playa} productos={productos} comprometidas={comprometidas} grupos={gruposEmpresas}
+              esAdmin={esAdmin}
+              onSalida={(d) => crearSolicitud("salida", d)}
+              onReubicar={reubicarEquipoPorEscaneo}
+              onEnviarPlaya={enviarEquipoAPlayaPorEscaneo}
+              onClose={() => setResetBuscarEquipo((k) => k + 1)}
+            />
+          </div>
+        )}
+        {tab === "equipos" && esAdmin && (
           <Section
             title="Maestro de equipos"
             subtitle="Un registro por cada unidad, con su estado actual."
@@ -5914,7 +5973,10 @@ export default function App() {
       <Drawer open={drawer === "escanear-equipo"} onClose={() => setDrawer(null)} title="Buscar equipo por escaneo">
         <EscanearEquipoForm
           equipos={equipos} playa={playa} productos={productos} comprometidas={comprometidas} grupos={gruposEmpresas}
-          onSalida={addMovimiento}
+          esAdmin={esAdmin}
+          // Igual que "Nueva salida": a depósito la salida escaneada le queda pendiente de
+          // aprobación, no descuenta stock real al toque (ver crearSolicitud).
+          onSalida={(d) => { esAdmin ? addMovimiento(d) : crearSolicitud("salida", d); }}
           onReubicar={reubicarEquipoPorEscaneo}
           onEnviarPlaya={enviarEquipoAPlayaPorEscaneo}
           onClose={() => setDrawer(null)}
@@ -10782,10 +10844,17 @@ function MovimientoForm({ equipos, playa, productos, comprometidas = [], grupos 
       return;
     }
     if (cant <= 0 || cant > disponible) {
+      // A depósito no se le muestra el número exacto disponible (acá ni en el resto del
+      // formulario) — solo que no alcanza. Si no, el conteo ciego de Auditoría de stock deja de
+      // ser ciego: bastaría con probar una salida para enterarse de cuánto hay en el sistema.
       setError(
         decisionComp === "libre" && comprometido > 0
-          ? `Solo hay ${disponible} libres — ${comprometido} de este producto están comprometidas. Elegí abajo qué querés hacer con lo comprometido si necesitás más.`
-          : `La cantidad debe ser mayor a 0 y no puede superar lo disponible (${disponible}).`
+          ? (esAdmin
+              ? `Solo hay ${disponible} libres — ${comprometido} de este producto están comprometidas. Elegí abajo qué querés hacer con lo comprometido si necesitás más.`
+              : `No hay suficiente stock libre — parte de este producto está comprometido a otras ventas. Elegí abajo qué querés hacer con lo comprometido si necesitás más.`)
+          : (esAdmin
+              ? `La cantidad debe ser mayor a 0 y no puede superar lo disponible (${disponible}).`
+              : `La cantidad debe ser mayor a 0 y no puede superar el stock disponible.`)
       );
       return;
     }
@@ -10882,7 +10951,7 @@ function MovimientoForm({ equipos, playa, productos, comprometidas = [], grupos 
           {cat.type === "equipo" ? (
             <SelectorEquipo
               equiposDisponibles={opciones} productos={productos} comprometidas={comprometidas}
-              value={sourceId} onChange={handleSource}
+              value={sourceId} onChange={handleSource} esAdmin={esAdmin}
             />
           ) : cat.type === "producto-repuesto" ? (
             <SelectorProducto
@@ -10894,7 +10963,7 @@ function MovimientoForm({ equipos, playa, productos, comprometidas = [], grupos 
             <Select value={sourceId} onChange={(e) => handleSource(e.target.value)}>
               <option value="">Seleccionar...</option>
               {opciones.map((o) => (
-                <option key={o.id} value={o.id}>{o.descripcion} (disponible: {o.cantidad || 1})</option>
+                <option key={o.id} value={o.id}>{o.descripcion}{esAdmin ? ` (disponible: ${o.cantidad || 1})` : ""}</option>
               ))}
             </Select>
           )}
@@ -10908,19 +10977,29 @@ function MovimientoForm({ equipos, playa, productos, comprometidas = [], grupos 
           <div className="flex items-start gap-1.5">
             <AlertTriangle size={14} style={{ color: "#B45309", marginTop: 2 }} />
             <div className="min-w-0">
-              <p className="text-xs font-semibold" style={{ color: "#92400E" }}>
-                {comprometido} unidad(es) de este producto están comprometidas — libres: {libres} de {Number(source.cantidad) || 1}.
-              </p>
-              {reservas.length > 0 ? (
-                <ul className="mt-1 space-y-0.5">
-                  {reservas.map((r) => (
-                    <li key={r.id} className="text-xs" style={{ color: "#92400E" }}>
-                      · <b>{textoReserva(r)}</b> — {r.pendiente} pendiente{r.pendiente !== 1 ? "s" : ""}{r.fecha ? ` (comprometida el ${fmtDate(r.fecha)})` : ""}
-                    </li>
-                  ))}
-                </ul>
+              {esAdmin ? (
+                <>
+                  <p className="text-xs font-semibold" style={{ color: "#92400E" }}>
+                    {comprometido} unidad(es) de este producto están comprometidas — libres: {libres} de {Number(source.cantidad) || 1}.
+                  </p>
+                  {reservas.length > 0 ? (
+                    <ul className="mt-1 space-y-0.5">
+                      {reservas.map((r) => (
+                        <li key={r.id} className="text-xs" style={{ color: "#92400E" }}>
+                          · <b>{textoReserva(r)}</b> — {r.pendiente} pendiente{r.pendiente !== 1 ? "s" : ""}{r.fecha ? ` (comprometida el ${fmtDate(r.fecha)})` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-xs mt-0.5" style={{ color: "#92400E" }}>No se pudo ver a quién (ver pestaña "Ventas comprometidas").</p>
+                  )}
+                </>
               ) : (
-                <p className="text-xs mt-0.5" style={{ color: "#92400E" }}>No se pudo ver a quién (ver pestaña "Ventas comprometidas").</p>
+                // Mismo aviso, sin números: a depósito no se le muestra cuánto hay comprometido ni
+                // cuánto queda libre (ver nota en la validación de cantidad, más abajo).
+                <p className="text-xs font-semibold" style={{ color: "#92400E" }}>
+                  Parte de este producto está comprometida a otras ventas — puede que no alcance para la cantidad que necesitás.
+                </p>
               )}
             </div>
           </div>
@@ -10961,7 +11040,7 @@ function MovimientoForm({ equipos, playa, productos, comprometidas = [], grupos 
         </div>
       )}
       {source && (
-        <Field label={`Cantidad a retirar (disponible: ${disponible})`}>
+        <Field label={esAdmin ? `Cantidad a retirar (disponible: ${disponible})` : "Cantidad a retirar"}>
           <TextInput type="number" min="1" max={disponible} value={cantidad} onChange={(e) => handleCantidad(e.target.value)} />
         </Field>
       )}
@@ -11057,7 +11136,7 @@ function MovimientoForm({ equipos, playa, productos, comprometidas = [], grupos 
 
 // Buscar un equipo ya cargado por código o N° de serie (pistola o cámara) y, una vez
 // encontrado, elegir qué hacer: darle salida (reusa MovimientoForm) o reubicarlo.
-function EscanearEquipoForm({ equipos, playa, productos, comprometidas, grupos, onSalida, onReubicar, onEnviarPlaya, onClose }) {
+function EscanearEquipoForm({ equipos, playa, productos, comprometidas, grupos, onSalida, onReubicar, onEnviarPlaya, onClose, esAdmin = true }) {
   const [paso, setPaso] = useState("scan"); // scan | encontrado | salida | reubicar
   const [scanInput, setScanInput] = useState("");
   const [equipo, setEquipo] = useState(null);
@@ -11214,6 +11293,7 @@ function EscanearEquipoForm({ equipos, playa, productos, comprometidas, grupos, 
         <MovimientoForm
           equipos={equipos} playa={playa} productos={productos} comprometidas={comprometidas} grupos={grupos}
           preset={{ categoria: cat.value, sourceId: equipo.id }}
+          esAdmin={esAdmin}
           onSave={(data) => { onSalida(data); onClose(); }}
         />
       </div>
@@ -14510,7 +14590,7 @@ function SelectorProducto({ productos, productosPorGrupo, value, onChange, place
 // de las unidades disponibles de ESE modelo — nunca una lista plana de todas las unidades juntas.
 // `equiposDisponibles` ya viene filtrado por quien llama (mismo filtro de estado que usaba antes
 // de este componente) — acá solo se agrupa y se presenta.
-function SelectorEquipo({ equiposDisponibles, productos, comprometidas, value, onChange, placeholder }) {
+function SelectorEquipo({ equiposDisponibles, productos, comprometidas, value, onChange, placeholder, esAdmin = true }) {
   const lista = equiposDisponibles || [];
   const equipoSel = lista.find((e) => e.id === value);
   const [modeloElegido, setModeloElegido] = useState(equipoSel?.modelo || "");
@@ -14599,13 +14679,18 @@ function SelectorEquipo({ equiposDisponibles, productos, comprometidas, value, o
               >
                 <span style={{ color: INK }}>
                   {e.codigo}
-                  {(Number(e.comprometido) || 0) > 0 && (
+                  {esAdmin && (Number(e.comprometido) || 0) > 0 && (
                     <span className="block text-[11px]" style={{ color: "#B45309" }}>
                       Comprometido {Number(e.comprometido)}{reservasDeUnidad.length > 0 ? `: ${reservasDeUnidad.map((r) => `${textoReserva(r)} ×${r.pendiente}`).join(", ")}` : ""}
                     </span>
                   )}
                 </span>
-                <span className="text-xs shrink-0" style={{ color: MUTED }}>disponible: {disponible}</span>
+                {esAdmin ? (
+                  <span className="text-xs shrink-0" style={{ color: MUTED }}>disponible: {disponible}</span>
+                ) : (
+                  // A depósito no se le muestra cuánto hay de cada unidad — ver nota en MovimientoForm.
+                  disponible <= 0 && <span className="text-xs shrink-0" style={{ color: "#B45309" }}>sin stock</span>
+                )}
               </button>
             );
           })}

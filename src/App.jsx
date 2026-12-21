@@ -19381,6 +19381,7 @@ function ComisionRow({ fila, facturasCot, cobradaQuantum, entrega, onUpdate }) {
     <tr style={{ borderTop: `0.5px solid ${BORDER}` }}>
       <td className="px-2 py-1.5" style={{ color: INK }}>{fila.cliente}</td>
       <td className="px-2 py-1.5" style={{ color: MUTED }}>{fila.obra}</td>
+      <td className="px-2 py-1.5" style={{ color: MUTED }}>{fila.rubro}</td>
       <td className="px-2 py-1.5" style={{ color: MUTED }}>{facturaNumero || "—"}</td>
       <td className="px-2 py-1.5 text-right" style={{ color: INK }}>U$S {calcularTotalCotizacion(c).toLocaleString("es-PY")}</td>
       <td className="px-2 py-1.5" style={{ color: MUTED }}>{c.moneda === "PYG" ? "PYG" : "USD"}</td>
@@ -19400,10 +19401,12 @@ function ComisionRow({ fila, facturasCot, cobradaQuantum, entrega, onUpdate }) {
           <button type="button" onClick={() => onUpdate(c.id, { comisionCobrada: false, comisionCobradaFecha: "" })} className="text-[11px] px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: "#E9F7EF", color: "#15803D" }}>
             Cobrada {fmtDate(c.comisionCobradaFecha)}
           </button>
-        ) : (
+        ) : entrega ? (
           <button type="button" onClick={() => onUpdate(c.id, { comisionCobrada: true, comisionCobradaFecha: todayISO() })} className="text-[11px] px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: "#FDF1E0", color: "#B45309" }}>
             Marcar cobrada
           </button>
+        ) : (
+          <span className="text-[11px]" style={{ color: MUTED }} title="No se le puede cobrar a quien todavía no recibió la mercadería">Falta entrega</span>
         )}
       </td>
     </tr>
@@ -19419,7 +19422,7 @@ function ComisionesView({ cotizaciones, gruposEmpresas, movimientos, facturasObr
       .sort((a, b) => (b.c.fechaEstado || b.c.fecha || "").localeCompare(a.c.fechaEstado || a.c.fecha || ""));
   }, [grupos, query]);
 
-  const totalComision = filas.reduce((acc, f) => acc + comisionMonto(f.c), 0);
+  const totalPendienteGaston = filas.reduce((acc, f) => acc + (f.c.comisionCobrada ? 0 : comisionMonto(f.c)), 0);
   const resumenMensual = useMemo(() => {
     const porMes = new Map();
     for (const f of filas) {
@@ -19439,6 +19442,7 @@ function ComisionesView({ cotizaciones, gruposEmpresas, movimientos, facturasObr
         "Cliente": f.cliente,
         "Razón social": razonSocialDeCliente(f.cliente, gruposEmpresas),
         "Obra": f.obra,
+        "Rubro": f.rubro,
         "Factura": facturasCot.map((fo) => fo.numero).filter(Boolean).join(", "),
         "Monto cotización": calcularTotalCotizacion(c),
         "Moneda": c.moneda === "PYG" ? "PYG" : "USD",
@@ -19478,8 +19482,8 @@ function ComisionesView({ cotizaciones, gruposEmpresas, movimientos, facturasObr
         <>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
             <div className="rounded-lg px-3 py-2" style={{ backgroundColor: ACCENT_LIGHT }}>
-              <p className="text-xs" style={{ color: ACCENT }}>Comisión total (todas las Ganadas)</p>
-              <p className="text-sm font-semibold" style={{ color: ACCENT }}>U$S {fmtN(totalComision)}</p>
+              <p className="text-xs" style={{ color: ACCENT }}>Pendiente de cobro (Gastón)</p>
+              <p className="text-sm font-semibold" style={{ color: ACCENT }}>U$S {fmtN(totalPendienteGaston)}</p>
             </div>
           </div>
 
@@ -19500,7 +19504,7 @@ function ComisionesView({ cotizaciones, gruposEmpresas, movimientos, facturasObr
             <table className="min-w-full text-xs">
               <thead>
                 <tr style={{ backgroundColor: ACCENT_LIGHT, color: ACCENT }}>
-                  {["Cliente", "Obra", "Factura", "Monto", "Moneda", "Comisión %", "A cobrar Gastón", "Fecha cierre", "Fecha cobro factura", "Cobrada Quantum", "Entrega", "Cobrada Gastón"].map((h) => (
+                  {["Cliente", "Obra", "Rubro", "Factura", "Monto", "Moneda", "Comisión %", "A cobrar Gastón", "Fecha cierre", "Fecha cobro factura", "Cobrada Quantum", "Entrega", "Cobrada Gastón"].map((h) => (
                     <th key={h} className="px-2 py-1.5 text-left font-semibold whitespace-nowrap">{h}</th>
                   ))}
                 </tr>
@@ -20431,6 +20435,20 @@ async function abrirAdjunto(adj, ventanaPrevia) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
+// OCR del número de factura a partir de la foto (formato paraguayo 001-001-0000123) — atajo para
+// no tenerlo que escribir a mano; es best-effort, el campo sigue siendo editable por si se
+// equivoca o no lo encuentra. tesseract.js se carga recién acá (import dinámico) para no sumarle
+// peso al bundle principal a todo el que no factura: solo se baja cuando alguien adjunta una foto.
+async function extraerNumeroFacturaDeFoto(dataUrl) {
+  try {
+    const { recognize } = await import("tesseract.js");
+    const { data: { text } } = await recognize(dataUrl, "eng");
+    const m = text.match(/(\d{3})[\s.-]?(\d{3})[\s.-]?(\d{7})/);
+    return m ? `${m[1]}-${m[2]}-${m[3]}` : "";
+  } catch {
+    return "";
+  }
+}
 function AdjuntoPicker({ valor, onChange, onError }) {
   const camRef = useRef(null);
   const galRef = useRef(null);
@@ -20913,7 +20931,16 @@ function FacturasObra({ facturas, remisiones, pedidos, empresa, obra, onGuardar,
   const [form, setForm] = useState(null);
   const [msg, setMsg] = useState(null);
   const [ocupado, setOcupado] = useState(false);
+  const [ocrLeyendo, setOcrLeyendo] = useState(false);
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  const elegirArchivo = async (a) => {
+    set("archivo", a);
+    if (!a?.tipo?.startsWith("image/")) return;
+    setOcrLeyendo(true);
+    const numero = await extraerNumeroFacturaDeFoto(a.data);
+    setOcrLeyendo(false);
+    if (numero) setForm((f) => (f && !f.numero.trim() ? { ...f, numero } : f));
+  };
   const etiquetaRemito = (g) => `${g.remito ? `Remito ${g.remito}` : "Sin N° de remito"} · ${fmtDate(g.items[0]?.fecha)}`;
   const cotsPosibles = (obra.cotizaciones || []).filter((c) => c.estado !== "Sin efecto");
   const etiquetaCot = (c) => `${rubroDeCotizacion(c)}${c.nombre ? ` · ${c.nombre}` : ""} · ${usd(calcularTotalCotizacion(c))} · ${c.estado || "Pendiente"}`;
@@ -20973,7 +21000,7 @@ function FacturasObra({ facturas, remisiones, pedidos, empresa, obra, onGuardar,
         <div className="p-3 rounded-lg border" style={{ borderColor: BORDER, backgroundColor: "#FFFFFF" }}>
           <p className="text-sm font-semibold mb-2" style={{ color: INK }}>{form.id ? "Editar factura" : "Cargar factura"}</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-3">
-            <Field label="N° de factura"><TextInput value={form.numero} onChange={(e) => set("numero", e.target.value)} placeholder="Ej: 001-001-0000123" /></Field>
+            <Field label="N° de factura (se completa solo al sacar la foto, corregilo si hace falta)"><TextInput value={form.numero} onChange={(e) => set("numero", e.target.value)} placeholder="Ej: 001-001-0000123" /></Field>
             <Field label="Fecha"><TextInput type="date" value={form.fecha} onChange={(e) => set("fecha", e.target.value)} /></Field>
           </div>
           <Field label="Fecha de cobro (opcional, para Comisiones)"><TextInput type="date" value={form.fechaCobro} onChange={(e) => set("fechaCobro", e.target.value)} /></Field>
@@ -21027,7 +21054,10 @@ function FacturasObra({ facturas, remisiones, pedidos, empresa, obra, onGuardar,
               </div>
             </div>
           )}
-          <Field label="Factura (PDF o foto)"><AdjuntoPicker valor={form.archivo} onChange={(a) => set("archivo", a)} onError={(t) => setMsg(t ? { tipo: "error", texto: t } : null)} /></Field>
+          <Field label="Factura (PDF o foto)">
+            <AdjuntoPicker valor={form.archivo} onChange={elegirArchivo} onError={(t) => setMsg(t ? { tipo: "error", texto: t } : null)} />
+            {ocrLeyendo && <p className="text-xs mt-1" style={{ color: MUTED }}>Leyendo el número de factura de la foto…</p>}
+          </Field>
           <Field label="Notas (opcional)"><TextInput value={form.notas} onChange={(e) => set("notas", e.target.value)} /></Field>
           <div className="flex gap-2">
             <PrimaryButton onClick={guardar} disabled={ocupado}>{ocupado ? "Guardando..." : "Guardar factura"}</PrimaryButton>

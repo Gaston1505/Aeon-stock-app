@@ -19085,8 +19085,8 @@ function ObraGrupo({ grupo, productos, matrizCostos, onDelete, onUpdate, onEdita
           <p className="text-base font-bold truncate" style={{ color: INK }}>{grupo.obra}</p>
           <p className="text-xs mt-0.5" style={{ color: MUTED }}>{nHilos} cotización{nHilos > 1 ? "es" : ""}</p>
         </div>
-        <div className="flex items-center gap-2 text-xs shrink-0">
-          <span style={{ color: ACCENT }}>U$S {resumen.total.toLocaleString("es-PY")}</span>
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-lg font-bold" style={{ color: ACCENT }}>U$S {resumen.total.toLocaleString("es-PY")}</span>
           {abierto ? <ChevronUp size={15} style={{ color: MUTED }} /> : <ChevronDown size={15} style={{ color: MUTED }} />}
         </div>
       </button>

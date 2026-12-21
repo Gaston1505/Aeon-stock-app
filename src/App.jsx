@@ -19401,12 +19401,14 @@ function ComisionRow({ fila, facturasCot, cobradaQuantum, entrega, onUpdate }) {
           <button type="button" onClick={() => onUpdate(c.id, { comisionCobrada: false, comisionCobradaFecha: "" })} className="text-[11px] px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: "#E9F7EF", color: "#15803D" }}>
             Cobrada {fmtDate(c.comisionCobradaFecha)}
           </button>
-        ) : entrega ? (
+        ) : entrega && cobradaQuantum ? (
           <button type="button" onClick={() => onUpdate(c.id, { comisionCobrada: true, comisionCobradaFecha: todayISO() })} className="text-[11px] px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: "#FDF1E0", color: "#B45309" }}>
             Marcar cobrada
           </button>
-        ) : (
+        ) : !entrega ? (
           <span className="text-[11px]" style={{ color: MUTED }} title="No se le puede cobrar a quien todavía no recibió la mercadería">Falta entrega</span>
+        ) : (
+          <span className="text-[11px]" style={{ color: MUTED }} title="Quantum todavía no cobró esta venta del cliente">Falta que cobre Quantum</span>
         )}
       </td>
     </tr>
@@ -19418,19 +19420,25 @@ function ComisionesView({ cotizaciones, gruposEmpresas, movimientos, facturasObr
   const filas = useMemo(() => {
     const q = (query || "").trim().toLowerCase();
     return listarCotizacionesQueCuentan(grupos)
-      .map((f) => ({ ...f, entrega: movimientos.some((m) => m.cotizacionId === f.c.id) }))
+      .map((f) => ({
+        ...f,
+        entrega: movimientos.some((m) => m.cotizacionId === f.c.id),
+        cobradaQuantum: cotizacionEsCobrada(f.c, cuentaPorCotizacionId?.get(f.c.id)),
+      }))
       .filter((f) => !q || f.cliente.toLowerCase().includes(q) || f.obra.toLowerCase().includes(q))
       .sort((a, b) => (b.c.fechaEstado || b.c.fecha || "").localeCompare(a.c.fechaEstado || a.c.fecha || ""));
-  }, [grupos, query, movimientos]);
+  }, [grupos, query, movimientos, cuentaPorCotizacionId]);
 
-  // Pendiente de cobro real: no alcanza con que todavía no esté marcada como cobrada, además tiene
-  // que estar entregada — al que no se le entregó mercadería no se le puede cobrar (confirmado por
-  // Gastón), así que no corresponde facturárselo a Administración todavía.
-  const totalPendienteGaston = filas.reduce((acc, f) => acc + (f.c.comisionCobrada || !f.entrega ? 0 : comisionMonto(f.c)), 0);
+  // Pendiente de cobro real: no alcanza con que todavía no esté marcada como cobrada — además
+  // Quantum le tiene que haber cobrado la venta al cliente, y el cliente tiene que haber recibido
+  // la mercadería. Si Quantum todavía no cobró, Gastón tampoco le puede facturar su comisión a
+  // Administración, aunque ya esté entregado (confirmado por Gastón).
+  const puedeFacturarse = (f) => f.entrega && f.cobradaQuantum && !f.c.comisionCobrada;
+  const totalPendienteGaston = filas.reduce((acc, f) => acc + (puedeFacturarse(f) ? comisionMonto(f.c) : 0), 0);
   const resumenMensual = useMemo(() => {
     const porMes = new Map();
     for (const f of filas) {
-      if (!f.c.comisionCobrada || !f.c.comisionCobradaFecha || !f.entrega) continue;
+      if (!f.c.comisionCobrada || !f.c.comisionCobradaFecha || !f.entrega || !f.cobradaQuantum) continue;
       const mes = f.c.comisionCobradaFecha.slice(0, 7);
       porMes.set(mes, (porMes.get(mes) || 0) + comisionMonto(f.c));
     }
@@ -19445,7 +19453,6 @@ function ComisionesView({ cotizaciones, gruposEmpresas, movimientos, facturasObr
     const filaExcel = (f) => {
       const { c } = f;
       const facturasCot = facturasObra.filter((fo) => fo.cotizacionId === c.id);
-      const cuenta = cuentaPorCotizacionId?.get(c.id);
       return {
         "Cliente": f.cliente,
         "Razón social": razonSocialDeCliente(f.cliente, gruposEmpresas),
@@ -19458,13 +19465,13 @@ function ComisionesView({ cotizaciones, gruposEmpresas, movimientos, facturasObr
         "Monto a cobrar Gastón": Math.round(comisionMonto(c) * 100) / 100,
         "Fecha de cierre (Ganada)": c.fechaEstado || "",
         "Fecha de cobro de la factura": facturasCot.map((fo) => fo.fechaCobro).filter(Boolean).sort().slice(-1)[0] || "",
-        "Cobrada por Quantum": cotizacionEsCobrada(c, cuenta) ? "Sí" : "No",
+        "Cobrada por Quantum": f.cobradaQuantum ? "Sí" : "No",
         "Entrega de mercadería": f.entrega ? "Sí" : "No",
         "Cobrada por Gastón": c.comisionCobrada ? "Sí" : "No",
         "Fecha cobrada por Gastón": c.comisionCobradaFecha || "",
       };
     };
-    const aFacturar = filas.filter((f) => f.entrega && !f.c.comisionCobrada).map(filaExcel);
+    const aFacturar = filas.filter(puedeFacturarse).map(filaExcel);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, sheetConAnchoAuto(aFacturar), "A facturar ahora");
     XLSX.utils.book_append_sheet(wb, sheetConAnchoAuto(filas.map(filaExcel)), "Registro completo");
@@ -19477,7 +19484,7 @@ function ComisionesView({ cotizaciones, gruposEmpresas, movimientos, facturasObr
         <div>
           <h2 className="text-xl font-bold" style={{ color: INK }}>Comisiones</h2>
           <p className="text-sm mt-0.5" style={{ color: MUTED }}>
-            {COMISION_PCT_DEFAULT}% de cada cotización Ganada (editable caso por caso) — no incluye Mantenimiento postventa. A quien todavía no se le entregó mercadería no se le puede cobrar, así que no cuenta como "a facturar". El Excel trae dos hojas: "A facturar ahora" (solo lo entregado y sin cobrar — eso es lo que le mandás a Administración) y "Registro completo" (todas las Ganadas, para vos).
+            {COMISION_PCT_DEFAULT}% de cada cotización Ganada (editable caso por caso) — no incluye Mantenimiento postventa. Para poder facturarle la comisión a Administración hacen falta las dos cosas: que el cliente ya haya recibido la mercadería Y que Quantum ya le haya cobrado esa venta. El Excel trae dos hojas: "A facturar ahora" (solo lo que cumple ambas y todavía no está cobrado — eso es lo que le mandás a Administración) y "Registro completo" (todas las Ganadas, para vos).
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -19492,7 +19499,7 @@ function ComisionesView({ cotizaciones, gruposEmpresas, movimientos, facturasObr
         <>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
             <div className="rounded-lg px-3 py-2" style={{ backgroundColor: ACCENT_LIGHT }}>
-              <p className="text-xs" style={{ color: ACCENT }}>A facturar ahora (entregado, sin cobrar)</p>
+              <p className="text-xs" style={{ color: ACCENT }}>A facturar ahora (entregado, cobrado por Quantum, sin cobrar por Gastón)</p>
               <p className="text-sm font-semibold" style={{ color: ACCENT }}>U$S {fmtN(totalPendienteGaston)}</p>
             </div>
           </div>
@@ -19524,7 +19531,7 @@ function ComisionesView({ cotizaciones, gruposEmpresas, movimientos, facturasObr
                   <ComisionRow
                     key={f.c.id} fila={f}
                     facturasCot={facturasObra.filter((fo) => fo.cotizacionId === f.c.id)}
-                    cobradaQuantum={cotizacionEsCobrada(f.c, cuentaPorCotizacionId?.get(f.c.id))}
+                    cobradaQuantum={f.cobradaQuantum}
                     entrega={f.entrega}
                     onUpdate={onUpdate}
                   />

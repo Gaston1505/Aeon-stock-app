@@ -19418,23 +19418,31 @@ function ComisionesView({ cotizaciones, gruposEmpresas, movimientos, facturasObr
   const filas = useMemo(() => {
     const q = (query || "").trim().toLowerCase();
     return listarCotizacionesQueCuentan(grupos)
+      .map((f) => ({ ...f, entrega: movimientos.some((m) => m.cotizacionId === f.c.id) }))
       .filter((f) => !q || f.cliente.toLowerCase().includes(q) || f.obra.toLowerCase().includes(q))
       .sort((a, b) => (b.c.fechaEstado || b.c.fecha || "").localeCompare(a.c.fechaEstado || a.c.fecha || ""));
-  }, [grupos, query]);
+  }, [grupos, query, movimientos]);
 
-  const totalPendienteGaston = filas.reduce((acc, f) => acc + (f.c.comisionCobrada ? 0 : comisionMonto(f.c)), 0);
+  // Pendiente de cobro real: no alcanza con que todavía no esté marcada como cobrada, además tiene
+  // que estar entregada — al que no se le entregó mercadería no se le puede cobrar (confirmado por
+  // Gastón), así que no corresponde facturárselo a Administración todavía.
+  const totalPendienteGaston = filas.reduce((acc, f) => acc + (f.c.comisionCobrada || !f.entrega ? 0 : comisionMonto(f.c)), 0);
   const resumenMensual = useMemo(() => {
     const porMes = new Map();
     for (const f of filas) {
-      if (!f.c.comisionCobrada || !f.c.comisionCobradaFecha) continue;
+      if (!f.c.comisionCobrada || !f.c.comisionCobradaFecha || !f.entrega) continue;
       const mes = f.c.comisionCobradaFecha.slice(0, 7);
       porMes.set(mes, (porMes.get(mes) || 0) + comisionMonto(f.c));
     }
     return [...porMes.entries()].sort((a, b) => b[0].localeCompare(a[0]));
   }, [filas]);
 
+  // El Excel separa dos cosas a propósito: "A facturar ahora" trae solo lo que de verdad se le
+  // puede facturar a Administración este mes (entregado y todavía no cobrado) para no mezclarle
+  // ahí cotizaciones que todavía no corresponden — el "Registro completo" es el archivo histórico
+  // de todas las Ganadas, para Gastón, no para mandarle tal cual a Administración.
   const descargarExcel = () => {
-    const rows = filas.map((f) => {
+    const filaExcel = (f) => {
       const { c } = f;
       const facturasCot = facturasObra.filter((fo) => fo.cotizacionId === c.id);
       const cuenta = cuentaPorCotizacionId?.get(c.id);
@@ -19451,13 +19459,15 @@ function ComisionesView({ cotizaciones, gruposEmpresas, movimientos, facturasObr
         "Fecha de cierre (Ganada)": c.fechaEstado || "",
         "Fecha de cobro de la factura": facturasCot.map((fo) => fo.fechaCobro).filter(Boolean).sort().slice(-1)[0] || "",
         "Cobrada por Quantum": cotizacionEsCobrada(c, cuenta) ? "Sí" : "No",
+        "Entrega de mercadería": f.entrega ? "Sí" : "No",
         "Cobrada por Gastón": c.comisionCobrada ? "Sí" : "No",
         "Fecha cobrada por Gastón": c.comisionCobradaFecha || "",
-        "Entrega de mercadería": movimientos.some((m) => m.cotizacionId === c.id) ? "Sí" : "No",
       };
-    });
+    };
+    const aFacturar = filas.filter((f) => f.entrega && !f.c.comisionCobrada).map(filaExcel);
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, sheetConAnchoAuto(rows), "Comisiones");
+    XLSX.utils.book_append_sheet(wb, sheetConAnchoAuto(aFacturar), "A facturar ahora");
+    XLSX.utils.book_append_sheet(wb, sheetConAnchoAuto(filas.map(filaExcel)), "Registro completo");
     XLSX.writeFile(wb, `Comisiones_Gaston_${todayISO()}.xlsx`);
   };
 
@@ -19467,7 +19477,7 @@ function ComisionesView({ cotizaciones, gruposEmpresas, movimientos, facturasObr
         <div>
           <h2 className="text-xl font-bold" style={{ color: INK }}>Comisiones</h2>
           <p className="text-sm mt-0.5" style={{ color: MUTED }}>
-            {COMISION_PCT_DEFAULT}% de cada cotización Ganada (editable caso por caso) — no incluye Mantenimiento postventa. Marcá "cobrada" cuando Administración te pague tu comisión, para armar el detalle mensual a facturarle.
+            {COMISION_PCT_DEFAULT}% de cada cotización Ganada (editable caso por caso) — no incluye Mantenimiento postventa. A quien todavía no se le entregó mercadería no se le puede cobrar, así que no cuenta como "a facturar". El Excel trae dos hojas: "A facturar ahora" (solo lo entregado y sin cobrar — eso es lo que le mandás a Administración) y "Registro completo" (todas las Ganadas, para vos).
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -19482,7 +19492,7 @@ function ComisionesView({ cotizaciones, gruposEmpresas, movimientos, facturasObr
         <>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
             <div className="rounded-lg px-3 py-2" style={{ backgroundColor: ACCENT_LIGHT }}>
-              <p className="text-xs" style={{ color: ACCENT }}>Pendiente de cobro (Gastón)</p>
+              <p className="text-xs" style={{ color: ACCENT }}>A facturar ahora (entregado, sin cobrar)</p>
               <p className="text-sm font-semibold" style={{ color: ACCENT }}>U$S {fmtN(totalPendienteGaston)}</p>
             </div>
           </div>
@@ -19515,7 +19525,7 @@ function ComisionesView({ cotizaciones, gruposEmpresas, movimientos, facturasObr
                     key={f.c.id} fila={f}
                     facturasCot={facturasObra.filter((fo) => fo.cotizacionId === f.c.id)}
                     cobradaQuantum={cotizacionEsCobrada(f.c, cuentaPorCotizacionId?.get(f.c.id))}
-                    entrega={movimientos.some((m) => m.cotizacionId === f.c.id)}
+                    entrega={f.entrega}
                     onUpdate={onUpdate}
                   />
                 ))}

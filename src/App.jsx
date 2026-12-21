@@ -5,7 +5,7 @@ import {
   CheckCircle2, Clock, ChevronRight, ChevronDown, ChevronUp, Boxes, Inbox, ArrowRight, Star, Lock, TrendingUp, Camera,
   Tag, FileText, FileSignature, Pencil, Menu, Hammer, PackageCheck, ScanLine, Info, Phone, Share2, Bell, BellRing,
   Ship, ClipboardList, Send, FlaskConical, LogOut, Warehouse, ArrowLeft, Building2,
-  Calculator, ShoppingCart, Layers, Eye, List, Building, CalendarCheck, BadgeDollarSign, Receipt, Target, Trophy, Users, Mail, Printer, Zap,
+  Calculator, ShoppingCart, Layers, Eye, List, Building, CalendarCheck, BadgeDollarSign, Receipt, Target, Trophy, Users, Mail, Printer, Zap, Percent,
 } from "lucide-react";
 import * as XLSX from "xlsx";
 import { db, auth, storage } from "./firebase";
@@ -425,6 +425,16 @@ function desglosarTotalCotizacion(c) {
 }
 function calcularTotalCotizacion(c) {
   return desglosarTotalCotizacion(c).total;
+}
+
+// Comisión de Gastón sobre cada cotización Ganada (ver pestaña Comisiones): 1.5% del total por
+// defecto, pero editable cotización por cotización (c.comisionPct) para casos puntuales distintos.
+const COMISION_PCT_DEFAULT = 1.5;
+function comisionPorcentaje(c) {
+  return c.comisionPct !== undefined && c.comisionPct !== null && c.comisionPct !== "" ? Number(c.comisionPct) : COMISION_PCT_DEFAULT;
+}
+function comisionMonto(c) {
+  return (calcularTotalCotizacion(c) * comisionPorcentaje(c)) / 100;
 }
 
 // El monto de instalación de una cotización no es margen puro: AEON contrata a un técnico
@@ -5254,6 +5264,7 @@ export default function App() {
     { key: "simulador", label: "Panel de simulación", icon: FlaskConical, section: "Ventas" },
     { key: "cotizaciones", label: "Cotizaciones", icon: FileSignature, section: "Ventas" },
     { key: "ventas-ganadas", label: "Ventas", icon: BadgeDollarSign, section: "Ventas" },
+    { key: "comisiones", label: "Comisiones", icon: Percent, section: "Ventas" },
     { key: "comprometidas", label: "Ventas comprometidas", icon: Lock, section: "Ventas" },
     { key: "ventas", label: "Garantías", icon: ShieldCheck, section: "Ventas" },
     { key: "mantenimiento-postventa", label: "Mantenimiento postventa", icon: Building, section: "Ventas" },
@@ -5811,6 +5822,15 @@ export default function App() {
             cuentaPorCotizacionId={cuentaPorCotizacionId} movimientoPropioPorCotizacionId={movimientoPropioPorCotizacionId}
             onGenerarFicha={(c) => { setCotizacionParaVenta(c); setDrawer("venta-cotizacion"); }}
             cuentasObras={listaObrasCuenta}
+          />
+        )}
+
+        {tab === "comisiones" && (
+          <ComisionesView
+            cotizaciones={filteredCotizaciones} gruposEmpresas={gruposEmpresas} movimientos={movimientos} facturasObra={facturasObra}
+            cuentaPorCotizacionId={cuentaPorCotizacionId}
+            query={query} onQuery={setQuery}
+            onUpdate={updateCotizacion}
           />
         )}
 
@@ -19337,6 +19357,173 @@ function VentasGanadasView({ cotizaciones, productos, ventas, movimientos, query
   );
 }
 
+// ---------- Comisiones ----------
+// Comisión de Gastón (1.5% por defecto, ver comisionMonto) sobre cada cotización Ganada — no
+// incluye Mantenimiento postventa, que es un flujo completamente aparte (visitasPostventa, no
+// cotizaciones) y nunca entra acá. "Cobrada por Quantum" reusa el mismo criterio que el resto de
+// la app (cotizacionEsCobrada: la obra ya cobró lo que le corresponde). "Cobrada por Gastón" es
+// independiente de eso — es si a él ya le pagaron SU comisión — porque Administración puede
+// demorar en liquidarla aunque el cliente ya haya pagado la venta.
+function razonSocialDeCliente(cliente, grupos) {
+  const lista = razonesSocialesDeNombre(cliente, grupos);
+  return lista.length ? lista.map((r) => r.nombre).join(", ") : cliente;
+}
+function ComisionRow({ fila, facturasCot, cobradaQuantum, entrega, onUpdate }) {
+  const { c } = fila;
+  const [pct, setPct] = useState(String(comisionPorcentaje(c)));
+  const facturaNumero = facturasCot.map((f) => f.numero).filter(Boolean).join(", ");
+  const fechaCobroFactura = facturasCot.map((f) => f.fechaCobro).filter(Boolean).sort().slice(-1)[0] || "";
+  const guardarPct = () => {
+    const n = Number(pct);
+    onUpdate(c.id, { comisionPct: pct === "" || isNaN(n) ? null : n });
+  };
+  return (
+    <tr style={{ borderTop: `0.5px solid ${BORDER}` }}>
+      <td className="px-2 py-1.5" style={{ color: INK }}>{fila.cliente}</td>
+      <td className="px-2 py-1.5" style={{ color: MUTED }}>{fila.obra}</td>
+      <td className="px-2 py-1.5" style={{ color: MUTED }}>{facturaNumero || "—"}</td>
+      <td className="px-2 py-1.5 text-right" style={{ color: INK }}>U$S {calcularTotalCotizacion(c).toLocaleString("es-PY")}</td>
+      <td className="px-2 py-1.5" style={{ color: MUTED }}>{c.moneda === "PYG" ? "PYG" : "USD"}</td>
+      <td className="px-2 py-1.5" style={{ width: 70 }}>
+        <input
+          type="number" step="0.1" value={pct} onChange={(e) => setPct(e.target.value)} onBlur={guardarPct}
+          className="w-full text-xs px-1.5 py-1 rounded border text-right" style={{ borderColor: BORDER }}
+        />
+      </td>
+      <td className="px-2 py-1.5 text-right font-semibold" style={{ color: ACCENT }}>U$S {fmtN(comisionMonto(c))}</td>
+      <td className="px-2 py-1.5" style={{ color: MUTED }}>{fmtDate(c.fechaEstado) || "—"}</td>
+      <td className="px-2 py-1.5" style={{ color: MUTED }}>{fmtDate(fechaCobroFactura) || "—"}</td>
+      <td className="px-2 py-1.5 text-center">{cobradaQuantum ? "Sí" : "No"}</td>
+      <td className="px-2 py-1.5 text-center">{entrega ? "Sí" : "No"}</td>
+      <td className="px-2 py-1.5">
+        {c.comisionCobrada ? (
+          <button type="button" onClick={() => onUpdate(c.id, { comisionCobrada: false, comisionCobradaFecha: "" })} className="text-[11px] px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: "#E9F7EF", color: "#15803D" }}>
+            Cobrada {fmtDate(c.comisionCobradaFecha)}
+          </button>
+        ) : (
+          <button type="button" onClick={() => onUpdate(c.id, { comisionCobrada: true, comisionCobradaFecha: todayISO() })} className="text-[11px] px-2 py-0.5 rounded-full font-medium" style={{ backgroundColor: "#FDF1E0", color: "#B45309" }}>
+            Marcar cobrada
+          </button>
+        )}
+      </td>
+    </tr>
+  );
+}
+function ComisionesView({ cotizaciones, gruposEmpresas, movimientos, facturasObra, cuentaPorCotizacionId, query, onQuery, onUpdate }) {
+  const ganadas = useMemo(() => cotizaciones.filter((c) => c.estado === "Ganada"), [cotizaciones]);
+  const grupos = useMemo(() => agruparCotizaciones(ganadas), [ganadas]);
+  const filas = useMemo(() => {
+    const q = (query || "").trim().toLowerCase();
+    return listarCotizacionesQueCuentan(grupos)
+      .filter((f) => !q || f.cliente.toLowerCase().includes(q) || f.obra.toLowerCase().includes(q))
+      .sort((a, b) => (b.c.fechaEstado || b.c.fecha || "").localeCompare(a.c.fechaEstado || a.c.fecha || ""));
+  }, [grupos, query]);
+
+  const totalComision = filas.reduce((acc, f) => acc + comisionMonto(f.c), 0);
+  const resumenMensual = useMemo(() => {
+    const porMes = new Map();
+    for (const f of filas) {
+      if (!f.c.comisionCobrada || !f.c.comisionCobradaFecha) continue;
+      const mes = f.c.comisionCobradaFecha.slice(0, 7);
+      porMes.set(mes, (porMes.get(mes) || 0) + comisionMonto(f.c));
+    }
+    return [...porMes.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+  }, [filas]);
+
+  const descargarExcel = () => {
+    const rows = filas.map((f) => {
+      const { c } = f;
+      const facturasCot = facturasObra.filter((fo) => fo.cotizacionId === c.id);
+      const cuenta = cuentaPorCotizacionId?.get(c.id);
+      return {
+        "Cliente": f.cliente,
+        "Razón social": razonSocialDeCliente(f.cliente, gruposEmpresas),
+        "Obra": f.obra,
+        "Factura": facturasCot.map((fo) => fo.numero).filter(Boolean).join(", "),
+        "Monto cotización": calcularTotalCotizacion(c),
+        "Moneda": c.moneda === "PYG" ? "PYG" : "USD",
+        "Comisión %": comisionPorcentaje(c),
+        "Monto a cobrar Gastón": Math.round(comisionMonto(c) * 100) / 100,
+        "Fecha de cierre (Ganada)": c.fechaEstado || "",
+        "Fecha de cobro de la factura": facturasCot.map((fo) => fo.fechaCobro).filter(Boolean).sort().slice(-1)[0] || "",
+        "Cobrada por Quantum": cotizacionEsCobrada(c, cuenta) ? "Sí" : "No",
+        "Cobrada por Gastón": c.comisionCobrada ? "Sí" : "No",
+        "Fecha cobrada por Gastón": c.comisionCobradaFecha || "",
+        "Entrega de mercadería": movimientos.some((m) => m.cotizacionId === c.id) ? "Sí" : "No",
+      };
+    });
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, sheetConAnchoAuto(rows), "Comisiones");
+    XLSX.writeFile(wb, `Comisiones_Gaston_${todayISO()}.xlsx`);
+  };
+
+  return (
+    <div>
+      <div className="flex items-start justify-between mb-4 gap-4 flex-wrap">
+        <div>
+          <h2 className="text-xl font-bold" style={{ color: INK }}>Comisiones</h2>
+          <p className="text-sm mt-0.5" style={{ color: MUTED }}>
+            {COMISION_PCT_DEFAULT}% de cada cotización Ganada (editable caso por caso) — no incluye Mantenimiento postventa. Marcá "cobrada" cuando Administración te pague tu comisión, para armar el detalle mensual a facturarle.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <SearchBox value={query} onChange={onQuery} />
+          <SecondaryButton onClick={descargarExcel}><Download size={14} /> Descargar Excel</SecondaryButton>
+        </div>
+      </div>
+
+      {filas.length === 0 ? (
+        <EmptyState icon={Percent} title="Todavía no hay ninguna cotización Ganada" subtitle="En cuanto marques una como Ganada en Cotizaciones, va a aparecer acá." />
+      ) : (
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-3">
+            <div className="rounded-lg px-3 py-2" style={{ backgroundColor: ACCENT_LIGHT }}>
+              <p className="text-xs" style={{ color: ACCENT }}>Comisión total (todas las Ganadas)</p>
+              <p className="text-sm font-semibold" style={{ color: ACCENT }}>U$S {fmtN(totalComision)}</p>
+            </div>
+          </div>
+
+          {resumenMensual.length > 0 && (
+            <div className="mb-4 rounded-lg border p-3" style={{ borderColor: BORDER, backgroundColor: "#FAFBFC" }}>
+              <p className="text-[11px] font-semibold uppercase tracking-wide mb-1.5" style={{ color: MUTED }}>Detalle mensual — comisiones ya cobradas por Gastón</p>
+              <div className="flex flex-wrap gap-2">
+                {resumenMensual.map(([mes, total]) => (
+                  <span key={mes} className="text-xs px-2.5 py-1 rounded-full" style={{ backgroundColor: "#E9F7EF", color: "#15803D" }}>
+                    {mes}: U$S {fmtN(total)}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="overflow-x-auto rounded-lg border" style={{ borderColor: BORDER }}>
+            <table className="min-w-full text-xs">
+              <thead>
+                <tr style={{ backgroundColor: ACCENT_LIGHT, color: ACCENT }}>
+                  {["Cliente", "Obra", "Factura", "Monto", "Moneda", "Comisión %", "A cobrar Gastón", "Fecha cierre", "Fecha cobro factura", "Cobrada Quantum", "Entrega", "Cobrada Gastón"].map((h) => (
+                    <th key={h} className="px-2 py-1.5 text-left font-semibold whitespace-nowrap">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {filas.map((f) => (
+                  <ComisionRow
+                    key={f.c.id} fila={f}
+                    facturasCot={facturasObra.filter((fo) => fo.cotizacionId === f.c.id)}
+                    cobradaQuantum={cotizacionEsCobrada(f.c, cuentaPorCotizacionId?.get(f.c.id))}
+                    entrega={movimientos.some((m) => m.cotizacionId === f.c.id)}
+                    onUpdate={onUpdate}
+                  />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 // ---------- Armado de combinaciones ----------
 // Sección aparte de Cotizaciones: acá queda guardado el detalle depto-por-depto (piso,
 // tipología/ubicación, repeticiones y qué equipos se combinan en cada uno) que justifica las
@@ -20732,7 +20919,7 @@ function FacturasObra({ facturas, remisiones, pedidos, empresa, obra, onGuardar,
   const etiquetaCot = (c) => `${rubroDeCotizacion(c)}${c.nombre ? ` · ${c.nombre}` : ""} · ${usd(calcularTotalCotizacion(c))} · ${c.estado || "Pendiente"}`;
   const pedidosDeLaCotizacion = form?.cotizacionId ? (pedidos || []).filter((p) => p.cotizacionId === form.cotizacionId) : [];
   const totalPedidosElegidos = form ? (form.remitoKeys || []).reduce((a, k) => a + totalPedido(pedidos.find((p) => p.remitoKey === k) || {}), 0) : 0;
-  const nueva = () => setForm({ id: null, numero: "", fecha: todayISO(), monto: "", remitoKeys: [], cotizacionId: cotizacionPreseleccionada || "", tramo: "", archivo: null, notas: "" });
+  const nueva = () => setForm({ id: null, numero: "", fecha: todayISO(), monto: "", remitoKeys: [], cotizacionId: cotizacionPreseleccionada || "", tramo: "", archivo: null, notas: "", fechaCobro: "" });
   const alternarRemito = (k) => setForm((f) => ({ ...f, remitoKeys: f.remitoKeys.includes(k) ? f.remitoKeys.filter((x) => x !== k) : [...f.remitoKeys, k] }));
   const guardar = async () => {
     if (!form.numero.trim()) { setMsg({ tipo: "error", texto: "Cargá el número de factura." }); return; }
@@ -20743,7 +20930,7 @@ function FacturasObra({ facturas, remisiones, pedidos, empresa, obra, onGuardar,
       await onGuardar({ ...(form.id ? { id: form.id } : {}), empresaKey: empresa.key, obraKey: obra.key, cliente: empresa.nombre, obra: obra.nombre,
         numero: form.numero.trim(), fecha: form.fecha, monto: Number(form.monto), remitoKeys: form.remitoKeys,
         cotizacionId: form.cotizacionId || "", tramo: form.cotizacionId ? form.tramo || "" : "",
-        archivo: form.archivo || null, notas: form.notas.trim() });
+        archivo: form.archivo || null, notas: form.notas.trim(), fechaCobro: form.fechaCobro || "" });
       setForm(null);
     } catch (e) { setMsg({ tipo: "error", texto: textoErrorFirestore(e, "facturasObra") }); }
     setOcupado(false);
@@ -20760,6 +20947,11 @@ function FacturasObra({ facturas, remisiones, pedidos, empresa, obra, onGuardar,
             <div key={f.id} className="flex items-start justify-between gap-2 text-xs p-2 rounded" style={{ backgroundColor: "#FFFFFF", border: `0.5px solid ${BORDER}` }}>
               <span style={{ color: INK }}>
                 <b>Factura {f.numero}</b> · {fmtDate(f.fecha)} · {usd(f.monto)}
+                {f.fechaCobro ? (
+                  <span className="block" style={{ color: "#15803D" }}>Cobrada el {fmtDate(f.fechaCobro)}</span>
+                ) : (
+                  <span className="block" style={{ color: MUTED }}>Todavía no está marcada como cobrada</span>
+                )}
                 {f.cotizacionId && (
                   <span className="block" style={{ color: MUTED }}>
                     {TRAMOS_FACTURA_OBRA[f.tramo] || "Factura"} de {cotFactura ? `${rubroDeCotizacion(cotFactura)}${cotFactura.nombre ? ` · ${cotFactura.nombre}` : ""}` : "una cotización borrada"}
@@ -20770,7 +20962,7 @@ function FacturasObra({ facturas, remisiones, pedidos, empresa, obra, onGuardar,
               </span>
               <span className="flex gap-1 shrink-0 items-center">
                 {f.archivo?.data && <button type="button" onClick={() => abrirAdjunto(f.archivo)} className="text-xs underline" style={{ color: ACCENT }}>Ver</button>}
-                <button type="button" onClick={() => setForm({ id: f.id, numero: f.numero || "", fecha: f.fecha || "", monto: String(f.monto ?? ""), remitoKeys: f.remitoKeys || [], cotizacionId: f.cotizacionId || "", tramo: f.tramo || "", archivo: f.archivo || null, notas: f.notas || "" })} className="p-1 rounded hover:bg-gray-100"><Pencil size={12} style={{ color: MUTED }} /></button>
+                <button type="button" onClick={() => setForm({ id: f.id, numero: f.numero || "", fecha: f.fecha || "", monto: String(f.monto ?? ""), remitoKeys: f.remitoKeys || [], cotizacionId: f.cotizacionId || "", tramo: f.tramo || "", archivo: f.archivo || null, notas: f.notas || "", fechaCobro: f.fechaCobro || "" })} className="p-1 rounded hover:bg-gray-100"><Pencil size={12} style={{ color: MUTED }} /></button>
                 <button type="button" onClick={() => onBorrar(f.id)} className="p-1 rounded hover:bg-gray-100"><Trash2 size={12} style={{ color: MUTED }} /></button>
               </span>
             </div>
@@ -20784,6 +20976,7 @@ function FacturasObra({ facturas, remisiones, pedidos, empresa, obra, onGuardar,
             <Field label="N° de factura"><TextInput value={form.numero} onChange={(e) => set("numero", e.target.value)} placeholder="Ej: 001-001-0000123" /></Field>
             <Field label="Fecha"><TextInput type="date" value={form.fecha} onChange={(e) => set("fecha", e.target.value)} /></Field>
           </div>
+          <Field label="Fecha de cobro (opcional, para Comisiones)"><TextInput type="date" value={form.fechaCobro} onChange={(e) => set("fechaCobro", e.target.value)} /></Field>
           <Field label="Cotización a la que corresponde (opcional)">
             <Select value={form.cotizacionId} onChange={(e) => set("cotizacionId", e.target.value)}>
               <option value="">— Ninguna / factura general de la obra —</option>

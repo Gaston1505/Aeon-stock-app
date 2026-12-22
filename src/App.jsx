@@ -30,7 +30,7 @@ import {
   generateReporteJoelPdf, nombreArchivoReporteJoel,
   downloadListaPdf, generateListaPdf, nombreArchivoLista, downloadGarantiaPdf, downloadGarantiaCompletaPdf,
   generateGarantiaPdf, nombreArchivoGarantia, generateGarantiaCompletaPdf, nombreArchivoGarantiaCompleta,
-  downloadActaEntregaPdf,
+  downloadActaEntregaPdf, generateActaEntregaPdf, nombreArchivoActaEntrega,
   downloadFacturaMantenimientoPdf, generateFacturaMantenimientoPdf, nombreArchivoFacturaMantenimiento,
   asuntoMailMantenimientoCliente, textoMailMantenimientoCliente,
   downloadArmadoCombinacionPdf, nombreArchivoArmadoCombinacion,
@@ -19165,29 +19165,46 @@ function ActaEntregaForm({ target }) {
   const [cliente, setCliente] = useState(target.cliente || "");
   const [obra, setObra] = useState(target.obra || "");
   const [razonSocial, setRazonSocial] = useState(target.razonSocial || "");
-  const [fecha, setFecha] = useState(todayISO());
+  const [fecha, setFecha] = useState(target.fecha || todayISO());
   const [lineas, setLineas] = useState(target.lineas?.length ? target.lineas : [{ modelo: "", descripcion: "", cantidad: "" }]);
   const [observaciones, setObservaciones] = useState("");
   const [msg, setMsg] = useState(null);
-  const [ocupado, setOcupado] = useState(false);
+  const [ocupado, setOcupado] = useState("");
+
+  const datos = () => ({
+    cliente, obra, razonSocial, fecha,
+    lineas: lineas
+      .filter((l) => (l.modelo || "").trim() || (l.descripcion || "").trim())
+      .map((l) => ({ ...l, cantidad: Number(l.cantidad) || 0 })),
+    remisiones: target.remisiones || [],
+    observaciones: observaciones.trim(),
+  });
 
   const descargar = async () => {
     setMsg(null);
-    setOcupado(true);
+    setOcupado("descargar");
     try {
-      await downloadActaEntregaPdf({
-        cliente, obra, razonSocial, fecha,
-        lineas: lineas
-          .filter((l) => (l.modelo || "").trim() || (l.descripcion || "").trim())
-          .map((l) => ({ ...l, cantidad: Number(l.cantidad) || 0 })),
-        remisiones: target.remisiones || [],
-        observaciones: observaciones.trim(),
-      });
+      await downloadActaEntregaPdf(datos());
       setMsg({ tipo: "ok", texto: "Acta descargada." });
     } catch (e) {
       setMsg({ tipo: "error", texto: mensajeErrorDocumento(e, "No se pudo generar el acta de entrega. Probá de nuevo.") });
     }
-    setOcupado(false);
+    setOcupado("");
+  };
+
+  const compartir = async () => {
+    setMsg(null);
+    setOcupado("compartir");
+    try {
+      const d = datos();
+      const bytes = await generateActaEntregaPdf(d);
+      const ok = await compartirArchivo(bytes, nombreArchivoActaEntrega(d), `Acta de entrega de mercadería — ${d.cliente || ""}`);
+      if (!ok) await downloadActaEntregaPdf(d);
+      setMsg({ tipo: "ok", texto: ok ? "Acta compartida." : "Este dispositivo no permite compartir archivos — se descargó el PDF." });
+    } catch (e) {
+      setMsg({ tipo: "error", texto: mensajeErrorDocumento(e, "No se pudo compartir el acta de entrega. Probá de nuevo.") });
+    }
+    setOcupado("");
   };
 
   return (
@@ -19208,7 +19225,10 @@ function ActaEntregaForm({ target }) {
         </p>
       )}
       {msg && <p className="text-xs mb-2" style={{ color: msg.tipo === "ok" ? "#15803D" : "#B91C1C" }}>{msg.texto}</p>}
-      <PrimaryButton onClick={descargar} disabled={ocupado}>{ocupado ? "Generando..." : "Descargar PDF"}</PrimaryButton>
+      <div className="flex gap-2">
+        <PrimaryButton onClick={descargar} disabled={!!ocupado}>{ocupado === "descargar" ? "Generando..." : "Descargar PDF"}</PrimaryButton>
+        <SecondaryButton onClick={compartir} disabled={!!ocupado}><Share2 size={14} /> {ocupado === "compartir" ? "Generando..." : "Compartir"}</SecondaryButton>
+      </div>
     </div>
   );
 }

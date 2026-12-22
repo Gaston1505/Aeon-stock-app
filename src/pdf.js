@@ -83,6 +83,7 @@ const AZUL = rgb(0x1d / 255, 0x4e / 255, 0xd8 / 255);
 // ---------- Número a letras (Español) ----------
 const UNIDADES = ["", "uno", "dos", "tres", "cuatro", "cinco", "seis", "siete", "ocho", "nueve"];
 const DIECIS = ["diez", "once", "doce", "trece", "catorce", "quince", "dieciséis", "diecisiete", "dieciocho", "diecinueve"];
+const VEINTIS = ["veinte", "veintiuno", "veintidós", "veintitrés", "veinticuatro", "veinticinco", "veintiséis", "veintisiete", "veintiocho", "veintinueve"];
 const DECENAS = ["", "", "veinte", "treinta", "cuarenta", "cincuenta", "sesenta", "setenta", "ochenta", "noventa"];
 const CENTENAS = ["", "ciento", "doscientos", "trescientos", "cuatrocientos", "quinientos", "seiscientos", "setecientos", "ochocientos", "novecientos"];
 
@@ -96,6 +97,7 @@ function tresDigitos(n) {
     let parte;
     if (resto < 10) parte = UNIDADES[resto];
     else if (resto < 20) parte = DIECIS[resto - 10];
+    else if (resto < 30) parte = VEINTIS[resto - 20];
     else {
       const d = Math.floor(resto / 10);
       const u = resto % 10;
@@ -106,6 +108,11 @@ function tresDigitos(n) {
   return out;
 }
 
+// Delante de "mil" y "millones", "uno" se acorta: veintiún mil, treinta y un millones.
+function acortarUno(letras) {
+  return letras.replace(/veintiuno$/, "veintiún").replace(/uno$/, "un");
+}
+
 function numeroALetras(num) {
   num = Math.floor(Math.max(0, Number(num) || 0));
   if (num === 0) return "cero";
@@ -113,18 +120,23 @@ function numeroALetras(num) {
   const miles = Math.floor((num % 1000000) / 1000);
   const resto = num % 1000;
   const partes = [];
-  if (millones > 0) partes.push(millones === 1 ? "un millón" : `${tresDigitos(millones)} millones`);
-  if (miles > 0) partes.push(miles === 1 ? "mil" : `${tresDigitos(miles)} mil`);
+  if (millones > 0) partes.push(millones === 1 ? "un millón" : `${acortarUno(numeroALetras(millones))} millones`);
+  if (miles > 0) partes.push(miles === 1 ? "mil" : `${acortarUno(tresDigitos(miles))} mil`);
   if (resto > 0) partes.push(tresDigitos(resto));
   return partes.join(" ");
 }
 
+// Mismo redondeo que fmtNum/fmtGs, para que las letras nunca digan otra cosa que el número impreso
+// al lado (629,998 se imprime 630,00: tiene que leerse "Seiscientos treinta con 00/100").
+function redondearComoSeImprime(monto, decimales) {
+  return (Number(monto) || 0).toLocaleString("en-US", { useGrouping: false, minimumFractionDigits: decimales, maximumFractionDigits: decimales });
+}
+
 export function montoEnLetras(monto) {
-  const entero = Math.floor(Number(monto) || 0);
-  const centavos = Math.round(((Number(monto) || 0) - entero) * 100);
+  const [entero, centavos] = redondearComoSeImprime(monto, 2).split(".");
   const letras = numeroALetras(entero);
   const cap = letras.charAt(0).toUpperCase() + letras.slice(1);
-  return `${cap} con ${String(centavos).padStart(2, "0")}/100`;
+  return `${cap} con ${centavos}/100`;
 }
 
 // ---------- Helpers ----------
@@ -590,7 +602,7 @@ export function fmtGs(n) {
   return (Number(n) || 0).toLocaleString("es-PY", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
 }
 export function montoEnLetrasGuaranies(monto) {
-  const letras = numeroALetras(monto);
+  const letras = numeroALetras(redondearComoSeImprime(monto, 0));
   return letras.charAt(0).toUpperCase() + letras.slice(1);
 }
 export function fmtFecha(iso) {

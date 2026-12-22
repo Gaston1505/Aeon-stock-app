@@ -5761,6 +5761,15 @@ export default function App() {
               setReclamoPrefill({ cliente: v.cliente, obra: v.obra, modelo: (v.lineas || [])[0]?.modelo || "", ventaId: v.id });
               setDrawer("reclamo");
             }}
+            onGenerarActaEntrega={(v, remisiones) => {
+              setActaEntregaTarget({
+                cliente: v.cliente, obra: v.obra, razonSocial: "",
+                fecha: v.fechaVenta,
+                lineas: (v.lineas || []).length ? v.lineas : [{ modelo: "", descripcion: "", cantidad: "" }],
+                remisiones,
+              });
+              setDrawer("acta-entrega");
+            }}
             descargandoId={descargandoId}
             pdfError={pdfError}
           />
@@ -9802,7 +9811,7 @@ const COMPROMETIDA_BADGE = {
   Retirada: { color: "#15803D", bg: "#E9F7EF" },
 };
 
-function VentasView({ ventas, movimientos, query, onQuery, onNew, onNewDesdeCotizacion, onDelete, onUpdateField, onGestionar, onVerFoto, onDescargarGarantia, onDescargarGarantiaCompleta, onCompartirGarantia, onCompartirGarantiaCompleta, onCargarReclamo, descargandoId, pdfError }) {
+function VentasView({ ventas, movimientos, query, onQuery, onNew, onNewDesdeCotizacion, onDelete, onUpdateField, onGestionar, onVerFoto, onDescargarGarantia, onDescargarGarantiaCompleta, onCompartirGarantia, onCompartirGarantiaCompleta, onCargarReclamo, onGenerarActaEntrega, descargandoId, pdfError }) {
   // Garantías es solo lo que hace a la garantía en sí: datos de la venta, contrato firmado y
   // seguimiento de service — remito y factura viven en Salidas (ver RemitoGrupoCard), que es de
   // donde salen de verdad (el pedido de facturación nace ahí, y la factura es la respuesta a ese
@@ -9998,6 +10007,17 @@ function VentasView({ ventas, movimientos, query, onQuery, onNew, onNewDesdeCoti
                   >
                     <AlertTriangle size={13} /> Cargar reclamo
                   </button>
+                  {onGenerarActaEntrega && (
+                    <button
+                      type="button"
+                      onClick={() => onGenerarActaEntrega(v, remitos.map((m) => ({ remito: m.remito, fecha: m.fecha })))}
+                      className="text-xs px-2.5 py-1.5 rounded border flex items-center gap-1"
+                      style={{ borderColor: BORDER, color: ACCENT }}
+                      title="Acta de que el cliente recibió conforme la mercadería de esta venta — documento aparte de la garantía"
+                    >
+                      <FileText size={13} /> Acta de entrega
+                    </button>
+                  )}
                 </div>
               </div>
             );

@@ -30,6 +30,7 @@ import {
   generateReporteJoelPdf, nombreArchivoReporteJoel,
   downloadListaPdf, generateListaPdf, nombreArchivoLista, downloadGarantiaPdf, downloadGarantiaCompletaPdf,
   generateGarantiaPdf, nombreArchivoGarantia, generateGarantiaCompletaPdf, nombreArchivoGarantiaCompleta,
+  downloadActaEntregaPdf,
   downloadFacturaMantenimientoPdf, generateFacturaMantenimientoPdf, nombreArchivoFacturaMantenimiento,
   asuntoMailMantenimientoCliente, textoMailMantenimientoCliente,
   downloadArmadoCombinacionPdf, nombreArchivoArmadoCombinacion,
@@ -2886,6 +2887,7 @@ export default function App() {
   const [pedidoAnticipoTarget, setPedidoAnticipoTarget] = useState(null); // cotización sobre la que se pide un anticipo (sin remito)
   const [pedidoServiceTarget, setPedidoServiceTarget] = useState(null); // { entrada, edificioNombre } del service de mantenimiento a facturar
   const [contratoTarget, setContratoTarget] = useState(null); // cotización sobre la que se arma el contrato de provisión
+  const [actaEntregaTarget, setActaEntregaTarget] = useState(null); // { cliente, obra, razonSocial, lineas, remisiones } de la obra sobre la que se arma el acta de entrega
   const [facturaCotizacionTarget, setFacturaCotizacionTarget] = useState(null); // cotización desde la que se carga/ve la factura de su obra
   const [presupuestosReparacion, setPresupuestosReparacion] = useState([]);
   const [clientes, setClientes] = useState([]);
@@ -5847,6 +5849,8 @@ export default function App() {
           <CotizacionesView
             cotizaciones={filteredCotizaciones} productos={productos} matrizCostos={matrizCostosEfectiva} query={query} onQuery={setQuery}
             cuentaPorCotizacionId={cuentaPorCotizacionId} movimientoPropioPorCotizacionId={movimientoPropioPorCotizacionId} cuentasObras={listaObrasCuenta}
+            cuentasObrasPorClave={cuentasObras} gruposEmpresas={gruposEmpresas}
+            onGenerarActaEntrega={esAdmin ? ((datos) => { setActaEntregaTarget(datos); setDrawer("acta-entrega"); }) : undefined}
             onNew={() => { setCotizacionEditando(null); setDrawer("cotizacion"); }}
             onDelete={deleteCotizacion}
             onUpdate={updateCotizacion}
@@ -6298,6 +6302,9 @@ export default function App() {
             onSubirFirmado={(file) => subirContratoFirmado(contratoTarget, file)}
           />
         )}
+      </Drawer>
+      <Drawer open={drawer === "acta-entrega"} onClose={() => { setDrawer(null); setActaEntregaTarget(null); }} title="Acta de entrega de mercadería">
+        {actaEntregaTarget && <ActaEntregaForm target={actaEntregaTarget} />}
       </Drawer>
       <Drawer open={drawer === "pedido-facturacion"} onClose={() => { setDrawer(null); setPedidoTarget(null); setPedidoAnticipoTarget(null); setPedidoServiceTarget(null); }} title="Pedido de facturación">
         {pedidoTarget && (
@@ -19110,14 +19117,112 @@ function HiloCategoriaGrupo({ hilo, cuentaObra, productos, matrizCostos, onDelet
   );
 }
 
+// Editor de líneas del acta de entrega — texto libre (no un selector de catálogo) para poder
+// combinar/separar líneas libremente antes de descargar, igual que NotaCreditoLineas.
+function ActaEntregaLineas({ lineas, onChange }) {
+  const set = (i, patch) => onChange(lineas.map((l, j) => (j === i ? { ...l, ...patch } : l)));
+  const agregar = () => onChange([...lineas, { modelo: "", descripcion: "", cantidad: "" }]);
+  const quitar = (i) => onChange(lineas.filter((_, j) => j !== i));
+  return (
+    <div className="space-y-2 mb-2">
+      {lineas.map((l, i) => (
+        <div key={i} className="flex items-start gap-2 flex-wrap p-2 rounded border" style={{ borderColor: BORDER }}>
+          <div style={{ width: 140 }}><Field label="Modelo"><TextInput value={l.modelo} onChange={(e) => set(i, { modelo: e.target.value })} /></Field></div>
+          <div style={{ minWidth: 180, flex: 1 }}><Field label="Descripción"><TextInput value={l.descripcion} onChange={(e) => set(i, { descripcion: e.target.value })} /></Field></div>
+          <div style={{ width: 80 }}><Field label="Cant."><TextInput type="number" value={l.cantidad} onChange={(e) => set(i, { cantidad: e.target.value })} /></Field></div>
+          <button type="button" onClick={() => quitar(i)} className="p-1.5 rounded hover:bg-gray-100 mt-5"><Trash2 size={14} style={{ color: MUTED }} /></button>
+        </div>
+      ))}
+      <SecondaryButton onClick={agregar}><Plus size={13} /> Agregar línea</SecondaryButton>
+    </div>
+  );
+}
+
+// Formulario del acta de entrega de mercadería de una obra — precargado con lo efectivamente
+// entregado (ver abrirActaEntrega en ObraGrupo), 100% editable antes de descargar. No persiste
+// nada en Firestore: es un documento que se genera al vuelo, igual que el Certificado de Garantía.
+function ActaEntregaForm({ target }) {
+  const [cliente, setCliente] = useState(target.cliente || "");
+  const [obra, setObra] = useState(target.obra || "");
+  const [razonSocial, setRazonSocial] = useState(target.razonSocial || "");
+  const [fecha, setFecha] = useState(todayISO());
+  const [lineas, setLineas] = useState(target.lineas?.length ? target.lineas : [{ modelo: "", descripcion: "", cantidad: "" }]);
+  const [observaciones, setObservaciones] = useState("");
+  const [msg, setMsg] = useState(null);
+  const [ocupado, setOcupado] = useState(false);
+
+  const descargar = async () => {
+    setMsg(null);
+    setOcupado(true);
+    try {
+      await downloadActaEntregaPdf({
+        cliente, obra, razonSocial, fecha,
+        lineas: lineas
+          .filter((l) => (l.modelo || "").trim() || (l.descripcion || "").trim())
+          .map((l) => ({ ...l, cantidad: Number(l.cantidad) || 0 })),
+        remisiones: target.remisiones || [],
+        observaciones: observaciones.trim(),
+      });
+      setMsg({ tipo: "ok", texto: "Acta descargada." });
+    } catch (e) {
+      setMsg({ tipo: "error", texto: mensajeErrorDocumento(e, "No se pudo generar el acta de entrega. Probá de nuevo.") });
+    }
+    setOcupado(false);
+  };
+
+  return (
+    <div>
+      <p className="text-xs mb-3" style={{ color: MUTED }}>
+        Junta todo lo que ya salió de depósito para esta obra, sin importar el rubro (aire, cocina, termo). Revisá modelos y cantidades antes de descargar — podés editarlos, agregar o sacar líneas.
+      </p>
+      <Field label="Cliente"><TextInput value={cliente} onChange={(e) => setCliente(e.target.value)} /></Field>
+      <Field label="Razón social (opcional)"><TextInput value={razonSocial} onChange={(e) => setRazonSocial(e.target.value)} /></Field>
+      <Field label="Obra"><TextInput value={obra} onChange={(e) => setObra(e.target.value)} /></Field>
+      <Field label="Fecha de entrega"><TextInput type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} /></Field>
+      <p className="text-[11px] font-semibold uppercase tracking-wide mb-1 mt-3" style={{ color: MUTED }}>Equipos entregados</p>
+      <ActaEntregaLineas lineas={lineas} onChange={setLineas} />
+      <Field label="Observaciones (opcional)"><TextInput value={observaciones} onChange={(e) => setObservaciones(e.target.value)} /></Field>
+      {target.remisiones?.length > 0 && (
+        <p className="text-xs mb-3" style={{ color: MUTED }}>
+          Remitos de referencia: {target.remisiones.map((r) => r.remito || "s/n").join(", ")}
+        </p>
+      )}
+      {msg && <p className="text-xs mb-2" style={{ color: msg.tipo === "ok" ? "#15803D" : "#B91C1C" }}>{msg.texto}</p>}
+      <PrimaryButton onClick={descargar} disabled={ocupado}>{ocupado ? "Generando..." : "Descargar PDF"}</PrimaryButton>
+    </div>
+  );
+}
+
 // Minimizada por default (ver ClienteGrupo) — así entrar a Cotizaciones no es un chorizo de
 // todas las obras de todos los clientes a la vez. `forzarExpandido` la abre igual mientras haya
 // una búsqueda activa, para que filtrar no deje los resultados escondidos adentro de una obra cerrada.
-function ObraGrupo({ grupo, productos, matrizCostos, onDelete, onUpdate, onEditar, onDescargarPdf, onImprimirPdf, onDescargarExcel, onDescargarFichas, onCompartir, onCompartirFichas, onDescargarRentabilidadPdf, onDescargarRentabilidadPorProductoPdf, onPedidoAnticipo, onGenerarContrato, onCargarFactura, descargandoId, forzarExpandido, cuentaPorCotizacionId, movimientoPropioPorCotizacionId }) {
+function ObraGrupo({ grupo, cliente, productos, matrizCostos, onDelete, onUpdate, onEditar, onDescargarPdf, onImprimirPdf, onDescargarExcel, onDescargarFichas, onCompartir, onCompartirFichas, onDescargarRentabilidadPdf, onDescargarRentabilidadPorProductoPdf, onPedidoAnticipo, onGenerarContrato, onCargarFactura, descargandoId, forzarExpandido, cuentaPorCotizacionId, movimientoPropioPorCotizacionId, cuentasObrasPorClave, gruposEmpresas, onGenerarActaEntrega }) {
   const [expandido, setExpandido] = useState(false);
   const abierto = expandido || forzarExpandido;
   const resumen = useMemo(() => resumirCotizaciones([{ obras: [grupo] }]), [grupo]);
   const nHilos = grupo.hilos.length;
+  // Cuenta de esta obra (contrato/entregado/remisiones) resuelta por la misma clave que usa
+  // Clientes — misma normalización (resolverEmpresa + normClave) así una empresa con alias
+  // configurado en gruposEmpresas cae en la cuenta correcta igual que ahí.
+  const cuentaObra = useMemo(() => {
+    if (!cuentasObrasPorClave) return null;
+    const eKey = resolverEmpresa(cliente, gruposEmpresas)?.key || normClave(cliente);
+    const oKey = normClave(grupo.obra) || "(sin obra)";
+    return cuentasObrasPorClave.get(`${eKey}|${oKey}`) || null;
+  }, [cuentasObrasPorClave, cliente, gruposEmpresas, grupo.obra]);
+  const hayEntregado = (cuentaObra?.unidadesEntregadas || 0) > 0;
+  const abrirActaEntrega = () => {
+    if (!onGenerarActaEntrega) return;
+    const lineas = (cuentaObra?.productos || [])
+      .filter((p) => p.entregado > 0)
+      .map((p) => ({ modelo: p.codigo, descripcion: p.producto, cantidad: p.entregado }));
+    onGenerarActaEntrega({
+      cliente, obra: grupo.obra,
+      razonSocial: razonSocialDeCliente(cliente, gruposEmpresas),
+      lineas: lineas.length ? lineas : [{ modelo: "", descripcion: "", cantidad: "" }],
+      remisiones: cuentaObra?.remisiones || [],
+    });
+  };
   // grupo.hilos ya viene ordenado (principal arriba, después por fecha) — acá solo se separa en
   // secciones por rubro para que se vea de un vistazo qué cotizaciones son de Aires, Cocina, etc.,
   // sin tocar ese orden adentro de cada sección. Con un solo rubro no hace falta el encabezado.
@@ -19157,6 +19262,18 @@ function ObraGrupo({ grupo, productos, matrizCostos, onDelete, onUpdate, onEdita
       </button>
       {abierto && (
         <div className="px-3 pb-3 space-y-4">
+          {onGenerarActaEntrega && (
+            <div>
+              <button
+                type="button" onClick={abrirActaEntrega} disabled={!hayEntregado}
+                title={hayEntregado ? "" : "Todavía no salió mercadería de depósito para esta obra"}
+                className="text-xs px-2.5 py-1.5 rounded border flex items-center gap-1"
+                style={{ borderColor: BORDER, color: hayEntregado ? INK : MUTED, opacity: hayEntregado ? 1 : 0.6 }}
+              >
+                <FileText size={13} /> Acta de entrega de mercadería
+              </button>
+            </div>
+          )}
           {avisoElectrodomesticos && (
             <div className="p-2 rounded border text-xs" style={{ borderColor: "#F59E0B", backgroundColor: "#FFFBEB", color: INK }}>
               Esta obra tiene "Electrodomésticos" (mezclada) sumando al total Y también una principal de un rubro específico. Si "Electrodomésticos" ya quedó superada por esas, pasala a Historial para que no sume de más.{" "}
@@ -19220,7 +19337,7 @@ function ObraGrupo({ grupo, productos, matrizCostos, onDelete, onUpdate, onEdita
 // Minimizada por default: al entrar a Cotizaciones se ve la lista de clientes cerrada, con solo
 // el resumen (total + cantidad por estado) — un clic la abre y muestra sus obras, también
 // minimizadas (ver ObraGrupo), y recién adentro de una obra se ven las cotizaciones en sí.
-function ClienteGrupo({ grupo, productos, matrizCostos, onDelete, onUpdate, onEditar, onDescargarPdf, onImprimirPdf, onDescargarExcel, onDescargarFichas, onCompartir, onCompartirFichas, onDescargarRentabilidadPdf, onDescargarRentabilidadPorProductoPdf, onPedidoAnticipo, onGenerarContrato, onCargarFactura, descargandoId, forzarExpandido, cuentaPorCotizacionId, movimientoPropioPorCotizacionId }) {
+function ClienteGrupo({ grupo, productos, matrizCostos, onDelete, onUpdate, onEditar, onDescargarPdf, onImprimirPdf, onDescargarExcel, onDescargarFichas, onCompartir, onCompartirFichas, onDescargarRentabilidadPdf, onDescargarRentabilidadPorProductoPdf, onPedidoAnticipo, onGenerarContrato, onCargarFactura, descargandoId, forzarExpandido, cuentaPorCotizacionId, movimientoPropioPorCotizacionId, cuentasObrasPorClave, gruposEmpresas, onGenerarActaEntrega }) {
   const [expandido, setExpandido] = useState(false);
   const abierto = expandido || forzarExpandido;
   const resumen = useMemo(() => resumirCotizaciones([grupo], cuentaPorCotizacionId, movimientoPropioPorCotizacionId), [grupo, cuentaPorCotizacionId, movimientoPropioPorCotizacionId]);
@@ -19246,12 +19363,13 @@ function ClienteGrupo({ grupo, productos, matrizCostos, onDelete, onUpdate, onEd
         <div className="px-3.5 pb-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3">
           {grupo.obras.map((o) => (
             <ObraGrupo
-              key={o.obra} grupo={o} productos={productos} matrizCostos={matrizCostos}
+              key={o.obra} cliente={grupo.cliente} grupo={o} productos={productos} matrizCostos={matrizCostos}
               onDelete={onDelete} onUpdate={onUpdate} onEditar={onEditar}
               onDescargarPdf={onDescargarPdf} onImprimirPdf={onImprimirPdf} onDescargarExcel={onDescargarExcel} onDescargarFichas={onDescargarFichas}
               onCompartir={onCompartir} onCompartirFichas={onCompartirFichas} onDescargarRentabilidadPdf={onDescargarRentabilidadPdf} onDescargarRentabilidadPorProductoPdf={onDescargarRentabilidadPorProductoPdf}
               onPedidoAnticipo={onPedidoAnticipo} onGenerarContrato={onGenerarContrato} onCargarFactura={onCargarFactura}
               descargandoId={descargandoId} forzarExpandido={forzarExpandido} cuentaPorCotizacionId={cuentaPorCotizacionId} movimientoPropioPorCotizacionId={movimientoPropioPorCotizacionId}
+              cuentasObrasPorClave={cuentasObrasPorClave} gruposEmpresas={gruposEmpresas} onGenerarActaEntrega={onGenerarActaEntrega}
             />
           ))}
         </div>
@@ -19260,7 +19378,7 @@ function ClienteGrupo({ grupo, productos, matrizCostos, onDelete, onUpdate, onEd
   );
 }
 
-function CotizacionesView({ cotizaciones, productos, matrizCostos, query, onQuery, onNew, onDelete, onUpdate, onEditar, onDescargarPdf, onImprimirPdf, onDescargarExcel, onDescargarFichas, onCompartir, onCompartirFichas, onDescargarRentabilidadPdf, onDescargarRentabilidadPorProductoPdf, onPedidoAnticipo, onGenerarContrato, onCargarFactura, descargandoId, pdfError, cuentaPorCotizacionId, movimientoPropioPorCotizacionId, cuentasObras }) {
+function CotizacionesView({ cotizaciones, productos, matrizCostos, query, onQuery, onNew, onDelete, onUpdate, onEditar, onDescargarPdf, onImprimirPdf, onDescargarExcel, onDescargarFichas, onCompartir, onCompartirFichas, onDescargarRentabilidadPdf, onDescargarRentabilidadPorProductoPdf, onPedidoAnticipo, onGenerarContrato, onCargarFactura, descargandoId, pdfError, cuentaPorCotizacionId, movimientoPropioPorCotizacionId, cuentasObras, cuentasObrasPorClave, gruposEmpresas, onGenerarActaEntrega }) {
   const grupos = useMemo(() => agruparCotizaciones(cotizaciones), [cotizaciones]);
   const resumen = useMemo(() => resumirCotizaciones(grupos, cuentaPorCotizacionId, movimientoPropioPorCotizacionId), [grupos, cuentaPorCotizacionId, movimientoPropioPorCotizacionId]);
   // Con una búsqueda activa, los resultados ya vienen filtrados (`cotizaciones` los recorta) —
@@ -19299,6 +19417,7 @@ function CotizacionesView({ cotizaciones, productos, matrizCostos, query, onQuer
         onCompartir={onCompartir} onCompartirFichas={onCompartirFichas} onDescargarRentabilidadPdf={onDescargarRentabilidadPdf} onDescargarRentabilidadPorProductoPdf={onDescargarRentabilidadPorProductoPdf}
         onPedidoAnticipo={onPedidoAnticipo} onGenerarContrato={onGenerarContrato} onCargarFactura={onCargarFactura}
         descargandoId={descargandoId} forzarExpandido={forzarExpandido} cuentaPorCotizacionId={cuentaPorCotizacionId} movimientoPropioPorCotizacionId={movimientoPropioPorCotizacionId}
+        cuentasObrasPorClave={cuentasObrasPorClave} gruposEmpresas={gruposEmpresas} onGenerarActaEntrega={onGenerarActaEntrega}
               />
             ))}
           </div>

@@ -1835,6 +1835,214 @@ export async function downloadGarantiaCompletaPdf(venta) {
   downloadBlob(bytes, nombreArchivoGarantiaCompleta(venta), "application/pdf");
 }
 
+// ---------- Acta de entrega de mercadería (cierre de entrega de una obra) ----------
+// A diferencia del Certificado de Garantía (que es por cotización/venta y habla de la garantía de
+// fábrica), esta acta es por OBRA completa (puede juntar aire + cocina + termo, varias
+// cotizaciones) y su único objeto es dejar constancia de que el cliente recibió conforme la
+// mercadería — no menciona vencimientos de service ni términos y condiciones de garantía.
+export async function generateActaEntregaPdf(datos) {
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
+
+  const base = import.meta.env.BASE_URL;
+  const [logoBytes, firmaBytes] = await Promise.all([
+    fetchBytes(`${base}aeon-logo.jpg`),
+    obtenerFirmaBytes(),
+  ]);
+  const logoImg = logoBytes ? await pdf.embedJpg(logoBytes) : null;
+  const firmaImg = firmaBytes ? await pdf.embedPng(firmaBytes) : null;
+
+  const lineas = datos.lineas || [];
+  const remisiones = datos.remisiones || [];
+
+  const colModelo = 150;
+  const colCant = 60;
+  const colDescripcion = CONTENT_W - colModelo - colCant;
+
+  let page = pdf.addPage([PAGE_W, PAGE_H]);
+  let y = PAGE_H - MARGIN;
+
+  function newPage() {
+    page = pdf.addPage([PAGE_W, PAGE_H]);
+    y = PAGE_H - MARGIN;
+  }
+  function ensureSpace(h) {
+    if (y - h < MARGIN) newPage();
+  }
+  function text(t, x, yy, opts = {}) {
+    page.drawText(String(t ?? ""), { x, y: yy, size: opts.size || 8, font: opts.bold ? bold : font, color: opts.color || INK });
+  }
+  function rect(x, yy, w, h, opts = {}) {
+    page.drawRectangle({ x, y: yy, width: w, height: h, color: opts.fill, borderColor: opts.border, borderWidth: opts.border ? 0.5 : 0 });
+  }
+  function centerText(str, cellX, cellTopY, cellW, cellH, opts = {}) {
+    const { size = 7, bold: isBold = false, color } = opts;
+    const f = isBold ? bold : font;
+    const w = f.widthOfTextAtSize(str, size);
+    text(str, cellX + cellW / 2 - w / 2, cellTopY - cellH / 2 - 3, { size, bold: isBold, color });
+  }
+
+  // Header
+  if (logoImg) {
+    const w = 90;
+    const h = (logoImg.height / logoImg.width) * w;
+    page.drawImage(logoImg, { x: MARGIN, y: y - h, width: w, height: h });
+    y -= h + 4;
+  }
+  text(COMPANY.razonSocial, MARGIN, y, { bold: true, size: 9 });
+  y -= 11;
+  text(COMPANY.direccion, MARGIN, y, { size: 7.5, color: MUTED });
+  y -= 9;
+  text(COMPANY.direccion2, MARGIN, y, { size: 7.5, color: MUTED });
+  y -= 9;
+  text(COMPANY.telefonos, MARGIN, y, { size: 7.5, color: MUTED });
+  y -= 9;
+  text(COMPANY.emails, MARGIN, y, { size: 7.5, color: MUTED });
+  y -= 14;
+
+  // Title bar
+  rect(MARGIN, y - 18, CONTENT_W, 18, { fill: ACCENT });
+  const title = "ACTA DE ENTREGA DE MERCADERÍA";
+  const titleW = bold.widthOfTextAtSize(title, 10);
+  text(title, MARGIN + CONTENT_W / 2 - titleW / 2, y - 13, { bold: true, size: 10, color: WHITE });
+  y -= 18;
+
+  // Cliente / Razón social / Obra / Fecha
+  const rowH = 16;
+  rect(MARGIN, y - rowH, CONTENT_W, rowH, { border: BORDER });
+  text("Cliente:", MARGIN + 4, y - 11, { bold: true, size: 8 });
+  text(datos.cliente || "", MARGIN + 70, y - 11, { size: 8 });
+  y -= rowH;
+  if (datos.razonSocial && datos.razonSocial !== datos.cliente) {
+    rect(MARGIN, y - rowH, CONTENT_W, rowH, { border: BORDER });
+    text("Razón social:", MARGIN + 4, y - 11, { bold: true, size: 8 });
+    text(datos.razonSocial, MARGIN + 70, y - 11, { size: 8 });
+    y -= rowH;
+  }
+  rect(MARGIN, y - rowH, CONTENT_W, rowH, { border: BORDER });
+  text("Obra:", MARGIN + 4, y - 11, { bold: true, size: 8 });
+  text(datos.obra || "", MARGIN + 70, y - 11, { size: 8 });
+  y -= rowH;
+  rect(MARGIN, y - rowH, CONTENT_W, rowH, { border: BORDER });
+  text("Fecha de entrega:", MARGIN + 4, y - 11, { bold: true, size: 8 });
+  text(fmtFecha(datos.fecha), MARGIN + 100, y - 11, { size: 8 });
+  y -= rowH;
+
+  y -= 10;
+
+  // Intro
+  const introLines = wrapText(
+    font,
+    "Quantum Investments S.A. (AEON Home Tech) deja constancia de haber hecho entrega, a conformidad, de la " +
+      "totalidad de la mercadería detallada a continuación, correspondiente a la obra indicada arriba.",
+    7.5, CONTENT_W
+  );
+  introLines.forEach((line, i) => text(line, MARGIN, y - i * 10, { size: 7.5, color: MUTED }));
+  y -= introLines.length * 10 + 10;
+
+  // Tabla de equipos: Modelo | Descripción | Cantidad
+  ensureSpace(40);
+  function drawHeader() {
+    const startX = MARGIN;
+    rect(startX, y - 18, CONTENT_W, 18, { fill: ACCENT_LIGHT });
+    let cx = startX;
+    [["Modelo", colModelo], ["Descripción", colDescripcion], ["Cantidad entregada", colCant]].forEach(([label, w]) => {
+      centerText(label, cx, y, w, 18, { bold: true, color: ACCENT });
+      cx += w;
+    });
+    y -= 18;
+  }
+  drawHeader();
+  lineas.forEach((l) => {
+    const modeloLines = wrapText(font, l.modelo || "", 7.5, colModelo - 8);
+    const descLines = wrapText(font, l.descripcion || "", 7.5, colDescripcion - 8);
+    const h = Math.max(modeloLines.length * 9 + 7, descLines.length * 9 + 7, 16);
+    ensureSpace(h);
+    if (y === PAGE_H - MARGIN) drawHeader();
+    rect(MARGIN, y - h, colModelo, h, { border: BORDER });
+    const modeloTop = y - (h - modeloLines.length * 9) / 2 - 7;
+    modeloLines.forEach((line, i) => text(line, MARGIN + 4, modeloTop - i * 9, { size: 7.5 }));
+    rect(MARGIN + colModelo, y - h, colDescripcion, h, { border: BORDER });
+    const descTop = y - (h - descLines.length * 9) / 2 - 7;
+    descLines.forEach((line, i) => text(line, MARGIN + colModelo + 4, descTop - i * 9, { size: 7.5 }));
+    rect(MARGIN + colModelo + colDescripcion, y - h, colCant, h, { border: BORDER });
+    centerText(String(l.cantidad ?? ""), MARGIN + colModelo + colDescripcion, y, colCant, h, { size: 7.5 });
+    y -= h;
+  });
+
+  y -= 14;
+
+  // Remitos de referencia (opcional) — solo para trazabilidad, no afecta la declaración de abajo.
+  if (remisiones.length) {
+    ensureSpace(14 + remisiones.length * 10);
+    text("Remitos de referencia:", MARGIN, y, { bold: true, size: 7.5 });
+    y -= 11;
+    remisiones.forEach((r) => {
+      ensureSpace(10);
+      text(`• ${r.remito ? `Remito ${r.remito}` : "Sin N° de remito"} — ${fmtFecha(r.fecha)}`, MARGIN + 4, y, { size: 7.5, color: MUTED });
+      y -= 10;
+    });
+    y -= 8;
+  }
+
+  if (datos.observaciones) {
+    ensureSpace(20);
+    const obsLines = wrapText(font, `Observaciones: ${datos.observaciones}`, 7.5, CONTENT_W);
+    obsLines.forEach((line, i) => text(line, MARGIN, y - i * 10, { size: 7.5 }));
+    y -= obsLines.length * 10 + 10;
+  }
+
+  // Declaración y firmas
+  ensureSpace(90);
+  const declaracionLines = wrapText(
+    font,
+    "Mediante la firma del presente documento, el abajo firmante declara haber recibido en forma completa y en " +
+      "perfectas condiciones la mercadería detallada en esta acta, no teniendo reclamo ni observación alguna que " +
+      "formular, y da por cerrada la entrega de mercadería correspondiente a la obra indicada.",
+    7, CONTENT_W
+  );
+  declaracionLines.forEach((line, i) => text(line, MARGIN, y - i * 9, { size: 7, color: MUTED }));
+  y -= declaracionLines.length * 9 + 24;
+
+  // La línea de ambas firmas va a la misma altura (y) — el lado AEON usa la firma escaneada (si
+  // está disponible), el del cliente queda en blanco para firmar a mano.
+  const aeonLineX = PAGE_W - MARGIN - 160;
+  const sigTopY = y;
+  let firmaH = 0;
+  if (firmaImg) {
+    const w = 110;
+    firmaH = (firmaImg.height / firmaImg.width) * w;
+    page.drawImage(firmaImg, { x: aeonLineX + 25, y: sigTopY - firmaH, width: w, height: firmaH });
+  }
+  y = sigTopY - Math.max(firmaH + 4, 30);
+
+  const clienteLineX = MARGIN;
+  page.drawLine({ start: { x: clienteLineX, y }, end: { x: clienteLineX + 200, y }, thickness: 0.5, color: MUTED });
+  text("Firma del cliente / representante de la obra", clienteLineX, y - 10, { size: 7.5, color: MUTED });
+  text("Aclaración / C.I. N°: ______________________", clienteLineX, y - 22, { size: 7.5, color: MUTED });
+
+  page.drawLine({ start: { x: aeonLineX, y }, end: { x: aeonLineX + 160, y }, thickness: 0.5, color: MUTED });
+  y -= 11;
+  const nameW = font.widthOfTextAtSize(COMPANY.firmante, 8);
+  text(COMPANY.firmante, aeonLineX + 80 - nameW / 2, y, { size: 8 });
+  y -= 10;
+  const razW = font.widthOfTextAtSize(COMPANY.razonSocial, 7.5);
+  text(COMPANY.razonSocial, aeonLineX + 80 - razW / 2, y, { size: 7.5 });
+
+  return pdf.save();
+}
+
+export function nombreArchivoActaEntrega(datos) {
+  const partes = ["Acta_Entrega", datos.fecha || "", limpiarNombreArchivo(datos.cliente) || "cliente", limpiarNombreArchivo(datos.obra)].filter(Boolean);
+  return `${partes.join("_")}.pdf`;
+}
+
+export async function downloadActaEntregaPdf(datos) {
+  const bytes = await generateActaEntregaPdf(datos);
+  downloadBlob(bytes, nombreArchivoActaEntrega(datos), "application/pdf");
+}
+
 // ---------- Contrato de provisión de equipos ----------
 // Texto tal cual la plantilla vigente (Manual de procedimientos, 01/09/2026): entrega SOLO en
 // depósito de AEON, sin flete/transporte a cargo del PROVEEDOR — a diferencia de una plantilla

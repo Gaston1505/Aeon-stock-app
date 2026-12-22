@@ -217,6 +217,9 @@ const MATRIZ_COSTOS_DOC_ID = "matrizCostos";
 // solo admin): { contadores: { AEAC2T30ON: 900012 }, lotes: [...] }.
 const SERIALES_ETIQUETAS_DOC_ID = "serialesEtiquetas";
 const EMPRESAS_AGRUPADAS_DOC_ID = "empresasAgrupadas";
+// C.I. de quien firma los contratos por AEON: { ci }. Vive en Firestore (configuracion, solo admin)
+// y no en el código, porque el repositorio es público.
+const REPRESENTANTE_AEON_DOC_ID = "representanteAeon";
 
 // Tabs visibles/alcanzables para el rol "deposito": stock, Zona de playa, Entradas, Salidas,
 // Conteo de stock, Maestro de equipos y Banco de recuperables (los cards del Resumen de
@@ -3019,6 +3022,20 @@ export default function App() {
   const guardarGruposEmpresas = async (grupos) => {
     await setDoc(doc(db, COLLECTIONS.configuracion, EMPRESAS_AGRUPADAS_DOC_ID), { grupos, modificadoPorEmail: auth.currentUser?.email || null, modificadoEn: Date.now() }, { merge: true });
   };
+
+  const [ciRepresentante, setCiRepresentante] = useState("");
+  useEffect(() => {
+    if (!user || !esAdmin) return;
+    const unsub = onSnapshot(
+      doc(db, COLLECTIONS.configuracion, REPRESENTANTE_AEON_DOC_ID),
+      (snap) => setCiRepresentante(snap.exists() ? (snap.data().ci || "") : ""),
+      (err) => { console.error("Firestore subscribe error (representanteAeon)", err); setCiRepresentante(""); }
+    );
+    return () => { unsub(); setCiRepresentante(""); };
+  }, [user, esAdmin]);
+  const guardarCiRepresentante = (ci) =>
+    setDoc(doc(db, COLLECTIONS.configuracion, REPRESENTANTE_AEON_DOC_ID), { ci, modificadoPorEmail: auth.currentUser?.email || null, modificadoEn: Date.now() }, { merge: true })
+      .catch((e) => console.error("Firestore set error (representanteAeon)", e));
 
   const [serialesEtiquetas, setSerialesEtiquetas] = useState(null);
   useEffect(() => {
@@ -6263,7 +6280,12 @@ export default function App() {
             key={contratoTarget.id}
             cotizacion={contratoTarget}
             grupos={gruposEmpresas}
+            ciRepresentante={ciRepresentante}
             onGuardarDatos={(contratoDatos) => {
+              // La C.I. del firmante habitual queda recordada para los próximos contratos; si firma
+              // otra persona, sus datos quedan solo en ese contrato.
+              const ci = (contratoDatos.aeonCi || "").trim();
+              if (ci && ci !== ciRepresentante && (contratoDatos.aeonRepresentante || "").trim() === COMPANY.firmante) guardarCiRepresentante(ci);
               // Lee el estado actual de la cotización (no el `contratoTarget` capturado al abrir el
               // drawer) para no pisar "firmado" con "generado" si ya se subió el contrato firmado
               // mientras este formulario seguía abierto.
@@ -7263,12 +7285,18 @@ function armarContratoDesdeCotizacion(cot, grupos) {
   };
 }
 
-function ContratoForm({ cotizacion, grupos, onGuardarDatos, onSubirFirmado }) {
+function ContratoForm({ cotizacion, grupos, ciRepresentante, onGuardarDatos, onSubirFirmado }) {
   const inicial = useMemo(
     () => ({ ...armarContratoDesdeCotizacion(cotizacion, grupos), ...(cotizacion.contratoDatos || {}) }),
     [] // eslint-disable-line react-hooks/exhaustive-deps
   );
   const [d, setD] = useState(inicial);
+  useEffect(() => {
+    if (!ciRepresentante) return;
+    setD((prev) => (!prev.aeonCi && prev.aeonRepresentante === COMPANY.firmante ? { ...prev, aeonCi: ciRepresentante } : prev));
+  }, [ciRepresentante]);
+  const faltaCi = !(d.aeonCi || "").trim();
+  const avisoFaltaCi = { tipo: "error", texto: 'Falta la C.I. del representante de AEON. Completala más arriba, en "Representante de AEON que firma", y volvé a intentar.' };
   const [msg, setMsg] = useState(null); // { tipo: "ok" | "error", texto }
   const [ocupado, setOcupado] = useState("");
   const set = (campo, valor) => setD((prev) => ({ ...prev, [campo]: valor }));
@@ -7291,6 +7319,7 @@ function ContratoForm({ cotizacion, grupos, onGuardarDatos, onSubirFirmado }) {
     setOcupado("");
   };
   const generarPdf = async () => {
+    if (faltaCi) { setMsg(avisoFaltaCi); return; }
     setMsg(null);
     setOcupado("pdf");
     try {
@@ -7316,6 +7345,7 @@ function ContratoForm({ cotizacion, grupos, onGuardarDatos, onSubirFirmado }) {
     setOcupado("");
   };
   const generarWord = async () => {
+    if (faltaCi) { setMsg(avisoFaltaCi); return; }
     setMsg(null);
     setOcupado("word");
     try {
@@ -7412,7 +7442,7 @@ function ContratoForm({ cotizacion, grupos, onGuardarDatos, onSubirFirmado }) {
       <Field label="Fecha del contrato"><TextInput type="date" value={d.fecha} onChange={(e) => set("fecha", e.target.value)} /></Field>
 
       <p className="text-base font-bold mt-3 mb-2" style={{ color: ACCENT }}>Representante de AEON que firma</p>
-      <p className="text-[11px] mb-2" style={{ color: MUTED }}>No hay un dato fijo cargado en el sistema para esto — editalo si corresponde.</p>
+      <p className="text-[11px] mb-2" style={{ color: MUTED }}>La C.I. se recuerda para los próximos contratos al guardar. Si firma otra persona, cambiá los dos datos.</p>
       <div className="flex gap-2">
         <div className="flex-1"><Field label="Nombre"><TextInput value={d.aeonRepresentante} onChange={(e) => set("aeonRepresentante", e.target.value)} /></Field></div>
         <div className="flex-1"><Field label="C.I. N°"><TextInput value={d.aeonCi} onChange={(e) => set("aeonCi", e.target.value)} /></Field></div>

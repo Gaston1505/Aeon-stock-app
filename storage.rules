@@ -14,6 +14,8 @@ rules_version = '2';
 //   productos/{productoId}/diagrama-{interior|exterior}/{fileName} (ver subirDiagramaConexion en
 //   App.jsx). Va a Storage y no al documento de Firestore porque son PDFs de fábrica pesados
 //   (hasta varios MB) que romperían el límite de 1MB por documento.
+// - Firma de Gastón para los PDF/Excel, en privado/firma-gaston.png (ver src/firma.js). Se lee con
+//   la sesión del admin (getBytes), nunca con getDownloadURL, que crearía un enlace público.
 // Mismo alcance "solo admin" para todos, igual que las colecciones "transito" y "cotizaciones"
 // en Firestore.
 //
@@ -24,10 +26,15 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
     function esAdmin() {
-      return request.auth != null && (
-        !firestore.exists(/databases/(default)/documents/usuarios/$(request.auth.uid)) ||
-        firestore.get(/databases/(default)/documents/usuarios/$(request.auth.uid)).data.rol == "admin"
-      );
+      return request.auth != null &&
+        firestore.exists(/databases/(default)/documents/usuarios/$(request.auth.uid)) &&
+        firestore.get(/databases/(default)/documents/usuarios/$(request.auth.uid)).data.rol == "admin";
+    }
+
+    // Se sube y se reemplaza solo a mano desde Firebase Console.
+    match /privado/firma-gaston.png {
+      allow get: if esAdmin();
+      allow list, write: if false;
     }
 
     match /transito/{envioId}/{etapaKey}/{fileName} {

@@ -14,6 +14,7 @@ import {
   collection, doc, addDoc, updateDoc, deleteDoc, setDoc, getDoc, getDocs, onSnapshot, query, query as fsQuery, where, orderBy, runTransaction,
 } from "firebase/firestore";
 import { ref as storageRef, uploadBytes, getDownloadURL } from "firebase/storage";
+import { obtenerFirmaBytes, olvidarFirma, mensajeErrorDocumento } from "./firma";
 import { downloadEtiquetasPdf, textoSerial, parsearSerial, claveCodigo, SERIAL_BASE_APP } from "./etiquetas";
 import { anchosCode128 } from "./code128";
 import { CENTROS_COSTO, centroCostoPorCodigo, centroCostoSugerido, totalLineaPedido, totalPedido } from "./centrosCosto";
@@ -2646,6 +2647,24 @@ function LoginScreen({ onLogin, error }) {
   );
 }
 
+function SinAcceso({ email, verificado, onLogout }) {
+  return (
+    <div className="flex items-center justify-center min-h-screen px-4" style={{ backgroundColor: BG }}>
+      <div className="w-full rounded-xl p-6 text-center" style={{ maxWidth: 340, backgroundColor: "#FFFFFF", border: `0.5px solid ${BORDER}` }}>
+        <img src={`${import.meta.env.BASE_URL}aeon-logo.jpg`} alt="AEON" className="h-16 w-auto mx-auto mb-5" />
+        <p className="text-base font-bold mb-2" style={{ color: INK }}>{verificado ? "Sin acceso" : "No se pudo verificar tu acceso"}</p>
+        <p className="text-sm mb-4" style={{ color: MUTED }}>
+          {verificado
+            ? `La cuenta ${email || ""} no tiene un rol asignado. Pedile a un administrador que la habilite.`
+            : "Revisá la conexión a internet y volvé a intentar."}
+        </p>
+        {!verificado && <div className="mb-2"><PrimaryButton onClick={() => window.location.reload()}>Reintentar</PrimaryButton></div>}
+        <button type="button" onClick={onLogout} className="text-sm underline" style={{ color: MUTED }}>Cerrar sesión</button>
+      </div>
+    </div>
+  );
+}
+
 // ---------- Auditoría de stock: helpers de módulo ----------
 // Mismo cálculo de "sistema" que ya usaba el viejo Conteo de stock: suma de equipos (sin
 // vendidos/dados de baja) para el catálogo general, stockDisponible para repuestos.
@@ -2803,21 +2822,33 @@ export default function App() {
   }, []);
 
   // Rol del usuario logueado: "admin" (todo) o "deposito" (acceso acotado a stock/movimientos).
-  // Una cuenta sin documento en usuarios/ es admin por compatibilidad con las dos cuentas que
-  // existían antes de que hubiera roles — toda cuenta nueva se crea con su rol explícito.
-  // undefined = todavía cargando, null = sin doc (→ admin).
+  // Una cuenta sin documento en usuarios/, o con un rol desconocido, no tiene acceso — igual que
+  // en firestore.rules. undefined = todavía cargando, null = sin doc, "error" = no se pudo
+  // verificar (sin conexión y sin copia local, o lectura rechazada): tampoco da acceso.
   const [rolDoc, setRolDoc] = useState(undefined);
   useEffect(() => {
-    if (!user) { setRolDoc(undefined); return; }
+    setRolDoc(undefined);
+    if (!user) return;
     const unsub = onSnapshot(
       doc(db, "usuarios", user.uid),
-      (snap) => setRolDoc(snap.exists() ? snap.data() : null),
-      () => setRolDoc(null)
+      // Sin esto no avisa cuando el servidor confirma que el documento de verdad no existe.
+      { includeMetadataChanges: true },
+      (snap) => setRolDoc(snap.exists() ? snap.data() : (snap.metadata.fromCache ? "error" : null)),
+      (e) => { console.error("Firestore subscribe error (usuarios)", e); setRolDoc("error"); }
     );
     return () => unsub();
   }, [user]);
-  const rol = rolDoc === undefined ? undefined : (rolDoc?.rol || "admin");
-  const esAdmin = rol !== "deposito";
+  const rol = rolDoc === undefined ? undefined : (["admin", "deposito"].includes(rolDoc?.rol) ? rolDoc.rol : null);
+  const esAdmin = rol === "admin";
+  const tieneAcceso = !!rol;
+
+  // La firma se baja apenas entra un admin, para que esté lista al generar un documento (compartir
+  // desde el celular falla si pasa mucho tiempo desde el toque). Al salir se borra de memoria.
+  useEffect(() => {
+    if (!user || !esAdmin) return;
+    obtenerFirmaBytes().catch((e) => console.error("No se pudo precargar la firma", e));
+    return () => olvidarFirma();
+  }, [user, esAdmin]);
 
   const handleLogin = async (email, password) => {
     setAuthError("");
@@ -2914,7 +2945,7 @@ export default function App() {
   const [importResultadoPostventa, setImportResultadoPostventa] = useState("");
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || !tieneAcceso) return;
     const setters = {
       [COLLECTIONS.equipos]: setEquipos,
       [COLLECTIONS.movimientos]: setMovimientos,
@@ -2958,20 +2989,20 @@ export default function App() {
       })
     );
     return () => unsubscribers.forEach((unsub) => unsub());
-  }, [user]);
+  }, [user, tieneAcceso]);
 
   // Matriz de costos: un solo documento global (no una lista), por eso va aparte de
   // subscribeCollection — mientras no exista todavía (primera vez) o el usuario no sea admin,
   // se sigue usando MATRIZ_COSTOS_DEFAULT (ver calcularCostosProducto y sus usos).
   useEffect(() => {
-    if (!user) return;
+    if (!user || !tieneAcceso) return;
     const unsub = onSnapshot(
       doc(db, COLLECTIONS.configuracion, MATRIZ_COSTOS_DOC_ID),
       (snap) => setMatrizCostos(snap.exists() ? snap.data() : null),
       (err) => { console.error("Firestore subscribe error (matrizCostos)", err); setMatrizCostos(null); }
     );
     return () => unsub();
-  }, [user]);
+  }, [user, tieneAcceso]);
   const matrizCostosEfectiva = matrizCostos || MATRIZ_COSTOS_DEFAULT;
 
   // Grupos de empresas (nombre comercial + razones sociales con RUC): un solo documento de configuración.
@@ -3823,7 +3854,7 @@ export default function App() {
       await downloadCotizacionPdf(cotizacion, productos);
     } catch (e) {
       console.error("Error generando PDF", e);
-      setPdfError("No se pudo generar el PDF de la cotización. Probá de nuevo.");
+      setPdfError(mensajeErrorDocumento(e, "No se pudo generar el PDF de la cotización. Probá de nuevo."));
     }
     setDescargandoId(null);
   };
@@ -3835,7 +3866,7 @@ export default function App() {
       await imprimirCotizacionPdf(cotizacion, productos);
     } catch (e) {
       console.error("Error generando PDF para imprimir", e);
-      setPdfError("No se pudo abrir el PDF para imprimir. Probá de nuevo.");
+      setPdfError(mensajeErrorDocumento(e, "No se pudo abrir el PDF para imprimir. Probá de nuevo."));
     }
     setDescargandoId(null);
   };
@@ -3850,7 +3881,7 @@ export default function App() {
       await downloadCotizacionExcel(cotizacion);
     } catch (e) {
       console.error("Error generando Excel de la cotización", e);
-      setPdfError("No se pudo generar el Excel de la cotización. Probá de nuevo.");
+      setPdfError(mensajeErrorDocumento(e, "No se pudo generar el Excel de la cotización. Probá de nuevo."));
     }
     setDescargandoId(null);
   };
@@ -3923,7 +3954,7 @@ export default function App() {
       await imprimirOrdenCompraPdf(orden, matrizCostosEfectiva);
     } catch (e) {
       console.error("Error generando PDF para imprimir la orden de compra", e);
-      setPdfError("No se pudo abrir el PDF para imprimir. Probá de nuevo.");
+      setPdfError(mensajeErrorDocumento(e, "No se pudo abrir el PDF para imprimir. Probá de nuevo."));
     }
     setDescargandoId(null);
   };
@@ -4026,7 +4057,7 @@ export default function App() {
       if (!ok) await downloadCotizacionPdf(cotizacion, productos);
     } catch (e) {
       console.error("Error compartiendo cotización", e);
-      setPdfError("No se pudo compartir el PDF de la cotización. Probá de nuevo.");
+      setPdfError(mensajeErrorDocumento(e, "No se pudo compartir el PDF de la cotización. Probá de nuevo."));
     }
     setDescargandoId(null);
   };
@@ -4083,7 +4114,7 @@ export default function App() {
       await downloadGarantiaPdf(venta);
     } catch (e) {
       console.error("Error generando certificado de garantía", e);
-      setPdfError("No se pudo generar el certificado de garantía. Probá de nuevo.");
+      setPdfError(mensajeErrorDocumento(e, "No se pudo generar el certificado de garantía. Probá de nuevo."));
     }
     setDescargandoId(null);
   };
@@ -4095,7 +4126,7 @@ export default function App() {
       await downloadGarantiaCompletaPdf(venta);
     } catch (e) {
       console.error("Error generando certificado de garantía completo", e);
-      setPdfError("No se pudo generar el certificado de garantía completo. Probá de nuevo.");
+      setPdfError(mensajeErrorDocumento(e, "No se pudo generar el certificado de garantía completo. Probá de nuevo."));
     }
     setDescargandoId(null);
   };
@@ -4112,7 +4143,7 @@ export default function App() {
       if (!ok) await downloadGarantiaPdf(venta);
     } catch (e) {
       console.error("Error compartiendo certificado de garantía", e);
-      setPdfError("No se pudo compartir el certificado de garantía. Probá de nuevo.");
+      setPdfError(mensajeErrorDocumento(e, "No se pudo compartir el certificado de garantía. Probá de nuevo."));
     }
     setDescargandoId(null);
   };
@@ -4126,7 +4157,7 @@ export default function App() {
       if (!ok) await downloadGarantiaCompletaPdf(venta);
     } catch (e) {
       console.error("Error compartiendo certificado de garantía completo", e);
-      setPdfError("No se pudo compartir el certificado de garantía completo. Probá de nuevo.");
+      setPdfError(mensajeErrorDocumento(e, "No se pudo compartir el certificado de garantía completo. Probá de nuevo."));
     }
     setDescargandoId(null);
   };
@@ -4142,7 +4173,7 @@ export default function App() {
       await downloadFacturaMantenimientoPdf(datos);
     } catch (e) {
       console.error("Error generando factura de mantenimiento", e);
-      setPdfError("No se pudo generar la factura de mantenimiento. Probá de nuevo.");
+      setPdfError(mensajeErrorDocumento(e, "No se pudo generar la factura de mantenimiento. Probá de nuevo."));
     }
     setDescargandoId(null);
   };
@@ -4159,7 +4190,7 @@ export default function App() {
       if (!ok) await downloadFacturaMantenimientoPdf(datos);
     } catch (e) {
       console.error("Error compartiendo detalle de mantenimiento", e);
-      setPdfError("No se pudo compartir el detalle de mantenimiento. Probá de nuevo.");
+      setPdfError(mensajeErrorDocumento(e, "No se pudo compartir el detalle de mantenimiento. Probá de nuevo."));
     }
     setDescargandoId(null);
   };
@@ -4218,7 +4249,7 @@ export default function App() {
       }
     } catch (e) {
       console.error("Error enviando mail al cliente", e);
-      setPdfError("No se pudo armar el mail para el cliente. Probá de nuevo.");
+      setPdfError(mensajeErrorDocumento(e, "No se pudo armar el mail para el cliente. Probá de nuevo."));
     }
     setDescargandoId(null);
   };
@@ -4245,7 +4276,7 @@ export default function App() {
       await imprimirPresupuestoReparacionPdf(presupuesto);
     } catch (e) {
       console.error("Error generando PDF de presupuesto para imprimir", e);
-      setPdfError("No se pudo abrir el PDF para imprimir. Probá de nuevo.");
+      setPdfError(mensajeErrorDocumento(e, "No se pudo abrir el PDF para imprimir. Probá de nuevo."));
     }
     setDescargandoId(null);
   };
@@ -5292,6 +5323,10 @@ export default function App() {
 
   if (!user) {
     return <LoginScreen onLogin={handleLogin} error={authError} />;
+  }
+
+  if (rol === null) {
+    return <SinAcceso email={user.email} verificado={rolDoc !== "error"} onLogout={handleLogout} />;
   }
 
   if (rol === undefined || loading) {

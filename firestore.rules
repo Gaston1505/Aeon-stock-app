@@ -1,12 +1,9 @@
 rules_version = '2';
 
 // AEON Stock App — Firebase Auth (email/password) + a lightweight role stored in
-// usuarios/{uid}.rol ("admin" | "deposito"). An account with NO usuarios doc defaults to
-// "admin" — that matches this app's original behavior (every signed-in account saw
-// everything) for the two accounts that existed before roles were introduced, so adding
-// this file didn't change what they could already do. Every NEW account created from now
-// on gets an explicit usuarios doc at creation time, so this default only ever applies to
-// those two original accounts.
+// usuarios/{uid}.rol ("admin" | "deposito"). An account with NO usuarios doc (or with any
+// other value in "rol") has NO access to anything: being signed in is not enough. New accounts
+// are created by hand in Firebase Console, followed by their usuarios/{uid} document.
 //
 // "deposito" is a restricted role for depósito staff: full access to stock movement
 // collections (equipos, movimientos, entradas, playa), read-only on productos except for
@@ -15,18 +12,19 @@ rules_version = '2';
 // transito. The app's own UI already hides those tabs for this role — these rules are the
 // real enforcement, independent of the UI.
 //
-// IMPORTANT: only publish this version AFTER an account has been created and sign-in verified
-// working in the app — publishing it first would lock everyone out of every collection.
+// IMPORTANT: this file is not deployed automatically — paste it by hand in Firebase Console →
+// Firestore → Rules. Only publish it AFTER every admin account has its usuarios/{uid} document
+// with rol = "admin"; an account without it is locked out (fixable from the console, which is
+// not subject to these rules).
 service cloud.firestore {
   match /databases/{database}/documents {
     function rolDe() {
       return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.rol;
     }
     function esAdmin() {
-      return request.auth != null && (
-        !exists(/databases/$(database)/documents/usuarios/$(request.auth.uid)) ||
-        rolDe() == "admin"
-      );
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/usuarios/$(request.auth.uid)) &&
+        rolDe() == "admin";
     }
     function esDeposito() {
       return request.auth != null &&

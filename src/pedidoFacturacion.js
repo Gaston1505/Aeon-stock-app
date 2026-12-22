@@ -1,5 +1,6 @@
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import ExcelJS from "exceljs";
+import { obtenerFirmaBytes, ErrorFirma } from "./firma";
 import { COMPANY, fmtFecha, fmtNum } from "./pdf";
 import { centroCostoPorCodigo, totalLineaPedido, totalPedido } from "./centrosCosto";
 
@@ -82,7 +83,7 @@ export async function generatePedidoFacturacionPdf(p) {
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const base = import.meta.env.BASE_URL;
-  const [logoBytes, firmaBytes] = await Promise.all([fetchBytes(`${base}aeon-logo.jpg`), fetchBytes(`${base}firma-gaston.png`)]);
+  const [logoBytes, firmaBytes] = await Promise.all([fetchBytes(`${base}aeon-logo.jpg`), obtenerFirmaBytes()]);
   const logo = logoBytes ? await pdf.embedJpg(logoBytes) : null;
   const firma = firmaBytes ? await pdf.embedPng(firmaBytes) : null;
 
@@ -320,7 +321,7 @@ export async function generatePedidoFacturacionExcel(p) {
   Object.entries(alturas).forEach(([r, h]) => { ws.getRow(Number(r)).height = h; });
 
   const base = import.meta.env.BASE_URL;
-  const [logoBytes, firmaBytes] = await Promise.all([fetchBytes(`${base}aeon-logo.jpg`), fetchBytes(`${base}firma-gaston.png`)]);
+  const [logoBytes, firmaBytes] = await Promise.all([fetchBytes(`${base}aeon-logo.jpg`), obtenerFirmaBytes()]);
   if (logoBytes) {
     const id = wb.addImage({ buffer: logoBytes, extension: "jpeg" });
     ws.addImage(id, { tl: { col: 0.1, row: 0.2 }, ext: { width: 184, height: 33.5 } });
@@ -539,6 +540,7 @@ export async function enviarPedidoPorMail(p, destinatario) {
       }
     } catch (e) {
       if (e && e.name === "AbortError") return "cancelado";
+      if (e instanceof ErrorFirma) throw e;
     }
   }
   window.location.href = `mailto:${listaDestinatarios(destinatario).map(encodeURIComponent).join(",")}?subject=${encodeURIComponent(asunto)}&body=${encodeURIComponent(cuerpo)}`;

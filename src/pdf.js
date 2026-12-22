@@ -1,6 +1,7 @@
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import { Document, Packer, Paragraph, TextRun, AlignmentType } from "docx";
 import JSZip from "jszip";
+import { obtenerFirmaBytes } from "./firma";
 
 // ---------- Company letterhead (matches the real quotes) ----------
 export const COMPANY = {
@@ -250,7 +251,7 @@ export async function generateCotizacionPdf(cotizacion, productos = []) {
   const base = import.meta.env.BASE_URL;
   const [logoBytes, firmaBytes] = await Promise.all([
     fetchBytes(`${base}aeon-logo.jpg`),
-    fetchBytes(`${base}firma-gaston.png`),
+    obtenerFirmaBytes(),
   ]);
   const logoImg = logoBytes ? await pdf.embedJpg(logoBytes) : null;
   const firmaImg = firmaBytes ? await pdf.embedPng(firmaBytes) : null;
@@ -1070,7 +1071,7 @@ export async function generateGarantiaPdf(venta) {
   const base = import.meta.env.BASE_URL;
   const [logoBytes, firmaBytes] = await Promise.all([
     fetchBytes(`${base}aeon-logo.jpg`),
-    fetchBytes(`${base}firma-gaston.png`),
+    obtenerFirmaBytes(),
   ]);
   const logoImg = logoBytes ? await pdf.embedJpg(logoBytes) : null;
   const firmaImg = firmaBytes ? await pdf.embedPng(firmaBytes) : null;
@@ -1266,7 +1267,7 @@ export async function generateFacturaMantenimientoPdf(datos) {
   const base = import.meta.env.BASE_URL;
   const [logoBytes, firmaBytes] = await Promise.all([
     fetchBytes(`${base}aeon-logo.jpg`),
-    fetchBytes(`${base}firma-gaston.png`),
+    obtenerFirmaBytes(),
   ]);
   const logoImg = logoBytes ? await pdf.embedJpg(logoBytes) : null;
   const firmaImg = firmaBytes ? await pdf.embedPng(firmaBytes) : null;
@@ -1601,7 +1602,7 @@ export async function generateGarantiaCompletaPdf(venta) {
   const base = import.meta.env.BASE_URL;
   const [logoBytes, firmaBytes] = await Promise.all([
     fetchBytes(`${base}aeon-logo.jpg`),
-    fetchBytes(`${base}firma-gaston.png`),
+    obtenerFirmaBytes(),
   ]);
   const logoImg = logoBytes ? await pdf.embedJpg(logoBytes) : null;
   const firmaImg = firmaBytes ? await pdf.embedPng(firmaBytes) : null;
@@ -1842,7 +1843,7 @@ export async function generateContratoPdf(datos) {
   const base = import.meta.env.BASE_URL;
   const [logoBytes, firmaBytes] = await Promise.all([
     fetchBytes(`${base}aeon-logo.jpg`),
-    fetchBytes(`${base}firma-gaston.png`),
+    obtenerFirmaBytes(),
   ]);
   const logoImg = logoBytes ? await pdf.embedJpg(logoBytes) : null;
   const firmaImg = firmaBytes ? await pdf.embedPng(firmaBytes) : null;

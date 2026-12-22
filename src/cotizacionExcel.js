@@ -1,4 +1,5 @@
 import ExcelJS from "exceljs";
+import { obtenerFirmaBytes } from "./firma";
 import { COMPANY, fmtFecha, fmtNum, montoEnLetras, montoEnLetrasGuaranies, legalTextCotizacion } from "./pdf";
 
 // Excel de la cotización que imita el diseño del PDF (mismo logo, colores, tabla y totales),
@@ -79,7 +80,7 @@ export async function generateCotizacionExcelBuffer(cotizacion) {
   const base = import.meta.env.BASE_URL;
   const [logoBuf, firmaBuf] = await Promise.all([
     fetchArrayBuffer(`${base}aeon-logo.jpg`),
-    fetchArrayBuffer(`${base}firma-gaston.png`),
+    obtenerFirmaBytes(),
   ]);
 
   let r = 1;

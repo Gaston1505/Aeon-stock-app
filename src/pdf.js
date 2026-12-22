@@ -1225,14 +1225,16 @@ export async function generateGarantiaPdf(venta) {
 
   y -= 14;
 
-  // Vencimientos de service
-  ensureSpace(40);
-  rect(MARGIN, y - 32, CONTENT_W, 32, { border: BORDER });
-  text("Vencimiento service 1 (12 meses):", MARGIN + 6, y - 13, { bold: true, size: 8 });
-  text(fmtFecha(venta.vtoService1), MARGIN + 180, y - 13, { size: 8 });
-  text("Vencimiento service 2 (24 meses):", MARGIN + 6, y - 27, { bold: true, size: 8 });
-  text(fmtFecha(venta.vtoService2), MARGIN + 180, y - 27, { size: 8 });
-  y -= 32 + 14;
+  // Vencimientos de service — si la venta es sin service (solo accesorios), no hay nada que mostrar
+  if (!venta.sinService) {
+    ensureSpace(40);
+    rect(MARGIN, y - 32, CONTENT_W, 32, { border: BORDER });
+    text("Vencimiento service 1 (12 meses):", MARGIN + 6, y - 13, { bold: true, size: 8 });
+    text(fmtFecha(venta.vtoService1), MARGIN + 180, y - 13, { size: 8 });
+    text("Vencimiento service 2 (24 meses):", MARGIN + 6, y - 27, { bold: true, size: 8 });
+    text(fmtFecha(venta.vtoService2), MARGIN + 180, y - 27, { size: 8 });
+    y -= 32 + 14;
+  }
 
   // Texto legal
   ensureSpace(60);
@@ -1772,14 +1774,16 @@ export async function generateGarantiaCompletaPdf(venta) {
   });
   y -= 14;
 
-  // Vencimientos de service
-  ensureSpace(40);
-  rect(MARGIN, y - 32, CONTENT_W, 32, { border: BORDER });
-  text("Vencimiento service 1 (12 meses):", MARGIN + 6, y - 13, { bold: true, size: 8 });
-  text(fmtFecha(venta.vtoService1), MARGIN + 180, y - 13, { size: 8 });
-  text("Vencimiento service 2 (24 meses):", MARGIN + 6, y - 27, { bold: true, size: 8 });
-  text(fmtFecha(venta.vtoService2), MARGIN + 180, y - 27, { size: 8 });
-  y -= 32 + 14;
+  // Vencimientos de service — si la venta es sin service (solo accesorios), no hay nada que mostrar
+  if (!venta.sinService) {
+    ensureSpace(40);
+    rect(MARGIN, y - 32, CONTENT_W, 32, { border: BORDER });
+    text("Vencimiento service 1 (12 meses):", MARGIN + 6, y - 13, { bold: true, size: 8 });
+    text(fmtFecha(venta.vtoService1), MARGIN + 180, y - 13, { size: 8 });
+    text("Vencimiento service 2 (24 meses):", MARGIN + 6, y - 27, { bold: true, size: 8 });
+    text(fmtFecha(venta.vtoService2), MARGIN + 180, y - 27, { size: 8 });
+    y -= 32 + 14;
+  }
 
   // Firmas
   ensureSpace(90);

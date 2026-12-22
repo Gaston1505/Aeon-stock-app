@@ -4181,6 +4181,26 @@ export default function App() {
     setDescargandoId(null);
   };
 
+  // Comparte el acta tal cual los datos de la venta (sin pasar por el formulario editable) — igual
+  // de rápido que compartir un certificado, para cuando no hace falta tocar nada antes de mandarlo.
+  const handleCompartirActaEntregaPdf = async (venta, remisiones) => {
+    setDescargandoId(venta.id + ":acta-compartir");
+    setPdfError("");
+    try {
+      const datosActa = {
+        cliente: venta.cliente, obra: venta.obra, razonSocial: "", fecha: venta.fechaVenta,
+        lineas: venta.lineas || [], remisiones, observaciones: "",
+      };
+      const bytes = await generateActaEntregaPdf(datosActa);
+      const ok = await compartirArchivo(bytes, nombreArchivoActaEntrega(datosActa), `Acta de entrega de mercadería — ${venta.cliente || ""}`);
+      if (!ok) await downloadActaEntregaPdf(datosActa);
+    } catch (e) {
+      console.error("Error compartiendo acta de entrega", e);
+      setPdfError(mensajeErrorDocumento(e, "No se pudo compartir el acta de entrega. Probá de nuevo."));
+    }
+    setDescargandoId(null);
+  };
+
 
   // A diferencia del recibo de servicio (que nunca lleva montos), esta es la que se manda para
   // cobrarle al cliente: mismo desglose por equipo que se cargó al marcar el service hecho, con
@@ -5770,6 +5790,7 @@ export default function App() {
               });
               setDrawer("acta-entrega");
             }}
+            onCompartirActaEntrega={handleCompartirActaEntregaPdf}
             descargandoId={descargandoId}
             pdfError={pdfError}
           />
@@ -9811,7 +9832,7 @@ const COMPROMETIDA_BADGE = {
   Retirada: { color: "#15803D", bg: "#E9F7EF" },
 };
 
-function VentasView({ ventas, movimientos, query, onQuery, onNew, onNewDesdeCotizacion, onDelete, onUpdateField, onGestionar, onVerFoto, onDescargarGarantia, onDescargarGarantiaCompleta, onCompartirGarantia, onCompartirGarantiaCompleta, onCargarReclamo, onGenerarActaEntrega, descargandoId, pdfError }) {
+function VentasView({ ventas, movimientos, query, onQuery, onNew, onNewDesdeCotizacion, onDelete, onUpdateField, onGestionar, onVerFoto, onDescargarGarantia, onDescargarGarantiaCompleta, onCompartirGarantia, onCompartirGarantiaCompleta, onCargarReclamo, onGenerarActaEntrega, onCompartirActaEntrega, descargandoId, pdfError }) {
   // Garantías es solo lo que hace a la garantía en sí: datos de la venta, contrato firmado y
   // seguimiento de service — remito y factura viven en Salidas (ver RemitoGrupoCard), que es de
   // donde salen de verdad (el pedido de facturación nace ahí, y la factura es la respuesta a ese
@@ -9868,6 +9889,7 @@ function VentasView({ ventas, movimientos, query, onQuery, onNew, onNewDesdeCoti
             const descargandoCompleto = descargandoId === v.id + ":garantia-completa";
             const compartiendo = descargandoId === v.id + ":garantia-compartir";
             const compartiendoCompleto = descargandoId === v.id + ":garantia-completa-compartir";
+            const compartiendoActa = descargandoId === v.id + ":acta-compartir";
             return (
               <div key={v.id} className="rounded-lg p-3.5" style={{ backgroundColor: "#FFFFFF", border: `0.5px solid ${BORDER}` }}>
                 <div className="flex items-start justify-between mb-1">
@@ -10016,6 +10038,18 @@ function VentasView({ ventas, movimientos, query, onQuery, onNew, onNewDesdeCoti
                       title="Acta de que el cliente recibió conforme la mercadería de esta venta — documento aparte de la garantía"
                     >
                       <FileText size={13} /> Acta de entrega
+                    </button>
+                  )}
+                  {onCompartirActaEntrega && (
+                    <button
+                      type="button"
+                      onClick={() => onCompartirActaEntrega(v, remitos.map((m) => ({ remito: m.remito, fecha: m.fecha })))}
+                      disabled={compartiendoActa}
+                      className="p-1.5 rounded hover:bg-gray-100"
+                      style={{ opacity: compartiendoActa ? 0.6 : 1 }}
+                      title="Compartir acta de entrega (WhatsApp y otras apps) tal cual los datos de esta venta, sin editar"
+                    >
+                      <Share2 size={13} style={{ color: ACCENT }} />
                     </button>
                   )}
                 </div>

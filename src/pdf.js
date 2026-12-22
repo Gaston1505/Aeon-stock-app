@@ -46,6 +46,17 @@ const CLAUSULA_INSTALACION_CORTA =
   "La garantía es válida siempre que el equipo haya sido instalado correctamente por personal calificado; no cubre " +
   "la instalación en sí ni daños derivados de una instalación incorrecta.";
 
+// Texto de garantía por defecto de cada certificado — editable por venta (venta.garantiaTexto)
+// para obras con un plazo distinto por contrato (ej. 12 meses sin extensión, en vez del plazo
+// estándar de AEON de 1 año extendible a 36 meses con service oficial).
+export const TEXTO_GARANTIA_CORTO_DEFAULT = `${LEGAL_TEXT} ${CLAUSULA_INSTALACION_CORTA}`;
+export const TEXTO_GARANTIA_COMPLETO_DEFAULT =
+  LEGAL_TEXT +
+  " Es responsabilidad del cliente coordinar el service dentro de los plazos establecidos; AEON Home Tech podrá " +
+  "notificar proactivamente estos vencimientos, sin que ello constituya una obligación de seguimiento indefinido, " +
+  "y el vencimiento del plazo sin haberse realizado el service correspondiente implica la pérdida de la extensión " +
+  "de garantía.";
+
 // Texto de la cotización (no del certificado de garantía) — acá sí corresponde mencionar precio
 // en dólares y vigencia (editable por cotización, 30 días por defecto), porque todavía es una
 // cotización. La cláusula de instalación depende de si esta cotización puntual la incluye — si
@@ -1225,7 +1236,7 @@ export async function generateGarantiaPdf(venta) {
 
   // Texto legal
   ensureSpace(60);
-  const legalLines = wrapText(font, `${LEGAL_TEXT} ${CLAUSULA_INSTALACION_CORTA}`, 6.5, CONTENT_W - 10);
+  const legalLines = wrapText(font, venta.garantiaTexto || TEXTO_GARANTIA_CORTO_DEFAULT, 6.5, CONTENT_W - 10);
   const legalH = legalLines.length * 8 + 8;
   rect(MARGIN, y - legalH, CONTENT_W, legalH, { border: BORDER });
   legalLines.forEach((line, i) => text(line, MARGIN + 4, y - 10 - i * 8, { size: 6.5 }));
@@ -1507,13 +1518,7 @@ export function textoMailMantenimientoCliente(datos) {
 // conviene entregar la letra chica completa.
 const SECCION_ALCANCE_GARANTIA = {
   n: "01", titulo: "ALCANCE DE LA GARANTÍA",
-  parrafos: [
-    LEGAL_TEXT +
-      " Es responsabilidad del cliente coordinar el service dentro de los plazos establecidos; AEON Home Tech podrá " +
-      "notificar proactivamente estos vencimientos, sin que ello constituya una obligación de seguimiento indefinido, " +
-      "y el vencimiento del plazo sin haberse realizado el service correspondiente implica la pérdida de la extensión " +
-      "de garantía.",
-  ],
+  parrafos: [TEXTO_GARANTIA_COMPLETO_DEFAULT],
 };
 const TERMINOS_GARANTIA_BASE = [
   {
@@ -1820,7 +1825,10 @@ export async function generateGarantiaCompletaPdf(venta) {
     { size: 8 }
   );
   y -= 6;
-  [SECCION_ALCANCE_GARANTIA, ...TERMINOS_GARANTIA_BASE].forEach(drawSeccion);
+  const alcanceGarantiaSeccion = venta.garantiaTexto
+    ? { ...SECCION_ALCANCE_GARANTIA, parrafos: [venta.garantiaTexto] }
+    : SECCION_ALCANCE_GARANTIA;
+  [alcanceGarantiaSeccion, ...TERMINOS_GARANTIA_BASE].forEach(drawSeccion);
 
   return pdf.save();
 }

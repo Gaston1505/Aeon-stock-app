@@ -31,6 +31,7 @@ import {
   downloadListaPdf, generateListaPdf, nombreArchivoLista, downloadGarantiaPdf, downloadGarantiaCompletaPdf,
   generateGarantiaPdf, nombreArchivoGarantia, generateGarantiaCompletaPdf, nombreArchivoGarantiaCompleta,
   downloadActaEntregaPdf, generateActaEntregaPdf, nombreArchivoActaEntrega,
+  TEXTO_GARANTIA_CORTO_DEFAULT, TEXTO_GARANTIA_COMPLETO_DEFAULT,
   downloadFacturaMantenimientoPdf, generateFacturaMantenimientoPdf, nombreArchivoFacturaMantenimiento,
   asuntoMailMantenimientoCliente, textoMailMantenimientoCliente,
   downloadArmadoCombinacionPdf, nombreArchivoArmadoCombinacion,
@@ -5785,6 +5786,7 @@ export default function App() {
                 fecha: v.fechaVenta,
                 lineas: (v.lineas || []).length ? v.lineas : [{ modelo: "", descripcion: "", cantidad: "" }],
                 sinService: v.sinService, vtoService1: v.vtoService1, vtoService2: v.vtoService2,
+                garantiaTexto: v.garantiaTexto,
               });
               setDrawer("certificado-garantia");
             }}
@@ -19319,6 +19321,8 @@ function CertificadoGarantiaForm({ target }) {
   const [sinService, setSinService] = useState(!!target.sinService);
   const [vtoService1, setVtoService1] = useState(target.vtoService1 || "");
   const [vtoService2, setVtoService2] = useState(target.vtoService2 || "");
+  const textoGarantiaDefault = target.completo ? TEXTO_GARANTIA_COMPLETO_DEFAULT : TEXTO_GARANTIA_CORTO_DEFAULT;
+  const [garantiaTexto, setGarantiaTexto] = useState(target.garantiaTexto || textoGarantiaDefault);
   const [msg, setMsg] = useState(null);
   const [ocupado, setOcupado] = useState("");
 
@@ -19332,6 +19336,7 @@ function CertificadoGarantiaForm({ target }) {
       .filter((l) => (l.modelo || "").trim() || (l.descripcion || "").trim())
       .map((l) => ({ ...l, cantidad: Number(l.cantidad) || 0 })),
     sinService, vtoService1: sinService ? "" : vtoService1, vtoService2: sinService ? "" : vtoService2,
+    garantiaTexto: garantiaTexto.trim() || textoGarantiaDefault,
   });
 
   const descargar = async () => {
@@ -19383,6 +19388,16 @@ function CertificadoGarantiaForm({ target }) {
           <Field label="Vencimiento service 2 (24m)"><TextInput type="date" value={vtoService2} onChange={(e) => setVtoService2(e.target.value)} /></Field>
         </div>
       )}
+      <div className="flex items-center justify-between mt-3 mb-1">
+        <p className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: MUTED }}>Texto de garantía (plazo y condiciones)</p>
+        <button type="button" onClick={() => setGarantiaTexto(textoGarantiaDefault)} className="text-xs" style={{ color: ACCENT }}>
+          Restaurar texto estándar
+        </button>
+      </div>
+      <p className="text-xs mb-1.5" style={{ color: MUTED }}>
+        Por defecto es 1 año extendible a 36 meses con service oficial — editalo si por contrato esta obra cerró otro plazo (ej. 12 meses fijos, sin extensión).
+      </p>
+      <div className="mb-3"><Textarea rows={6} value={garantiaTexto} onChange={(e) => setGarantiaTexto(e.target.value)} /></div>
       {msg && <p className="text-xs mb-2" style={{ color: msg.tipo === "ok" ? "#15803D" : "#B91C1C" }}>{msg.texto}</p>}
       <div className="flex gap-2">
         <PrimaryButton onClick={descargar} disabled={!!ocupado}>{ocupado === "descargar" ? "Generando..." : "Descargar PDF"}</PrimaryButton>

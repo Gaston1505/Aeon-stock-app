@@ -2888,6 +2888,7 @@ export default function App() {
   const [pedidoServiceTarget, setPedidoServiceTarget] = useState(null); // { entrada, edificioNombre } del service de mantenimiento a facturar
   const [contratoTarget, setContratoTarget] = useState(null); // cotización sobre la que se arma el contrato de provisión
   const [actaEntregaTarget, setActaEntregaTarget] = useState(null); // { cliente, obra, razonSocial, lineas, remisiones } de la obra sobre la que se arma el acta de entrega
+  const [certificadoTarget, setCertificadoTarget] = useState(null); // { completo, cliente, obra, apartamento, clienteFinal, fecha, lineas, vtoService1, vtoService2, sinService } del certificado de garantía a editar antes de generar
   const [facturaCotizacionTarget, setFacturaCotizacionTarget] = useState(null); // cotización desde la que se carga/ve la factura de su obra
   const [presupuestosReparacion, setPresupuestosReparacion] = useState([]);
   const [clientes, setClientes] = useState([]);
@@ -5777,6 +5778,16 @@ export default function App() {
             onDescargarGarantiaCompleta={handleDescargarGarantiaCompletaPdf}
             onCompartirGarantia={handleCompartirGarantiaPdf}
             onCompartirGarantiaCompleta={handleCompartirGarantiaCompletaPdf}
+            onEditarCertificado={(v, completo) => {
+              setCertificadoTarget({
+                completo,
+                cliente: v.cliente, obra: v.obra, apartamento: v.apartamento, clienteFinal: v.clienteFinal,
+                fecha: v.fechaVenta,
+                lineas: (v.lineas || []).length ? v.lineas : [{ modelo: "", descripcion: "", cantidad: "" }],
+                sinService: v.sinService, vtoService1: v.vtoService1, vtoService2: v.vtoService2,
+              });
+              setDrawer("certificado-garantia");
+            }}
             onCargarReclamo={(v) => {
               setReclamoPrefill({ cliente: v.cliente, obra: v.obra, modelo: (v.lineas || [])[0]?.modelo || "", ventaId: v.id });
               setDrawer("reclamo");
@@ -6335,6 +6346,13 @@ export default function App() {
       </Drawer>
       <Drawer open={drawer === "acta-entrega"} onClose={() => { setDrawer(null); setActaEntregaTarget(null); }} title="Acta de entrega de mercadería">
         {actaEntregaTarget && <ActaEntregaForm target={actaEntregaTarget} />}
+      </Drawer>
+      <Drawer
+        open={drawer === "certificado-garantia"}
+        onClose={() => { setDrawer(null); setCertificadoTarget(null); }}
+        title={certificadoTarget?.completo ? "Certificado de garantía completo" : "Certificado de garantía"}
+      >
+        {certificadoTarget && <CertificadoGarantiaForm target={certificadoTarget} />}
       </Drawer>
       <Drawer open={drawer === "pedido-facturacion"} onClose={() => { setDrawer(null); setPedidoTarget(null); setPedidoAnticipoTarget(null); setPedidoServiceTarget(null); }} title="Pedido de facturación">
         {pedidoTarget && (
@@ -9832,7 +9850,7 @@ const COMPROMETIDA_BADGE = {
   Retirada: { color: "#15803D", bg: "#E9F7EF" },
 };
 
-function VentasView({ ventas, movimientos, query, onQuery, onNew, onNewDesdeCotizacion, onDelete, onUpdateField, onGestionar, onVerFoto, onDescargarGarantia, onDescargarGarantiaCompleta, onCompartirGarantia, onCompartirGarantiaCompleta, onCargarReclamo, onGenerarActaEntrega, onCompartirActaEntrega, descargandoId, pdfError }) {
+function VentasView({ ventas, movimientos, query, onQuery, onNew, onNewDesdeCotizacion, onDelete, onUpdateField, onGestionar, onVerFoto, onDescargarGarantia, onDescargarGarantiaCompleta, onCompartirGarantia, onCompartirGarantiaCompleta, onEditarCertificado, onCargarReclamo, onGenerarActaEntrega, onCompartirActaEntrega, descargandoId, pdfError }) {
   // Garantías es solo lo que hace a la garantía en sí: datos de la venta, contrato firmado y
   // seguimiento de service — remito y factura viven en Salidas (ver RemitoGrupoCard), que es de
   // donde salen de verdad (el pedido de facturación nace ahí, y la factura es la respuesta a ese
@@ -9982,6 +10000,16 @@ function VentasView({ ventas, movimientos, query, onQuery, onNew, onNewDesdeCoti
                       <Share2 size={13} style={{ color: ACCENT }} />
                     </button>
                   )}
+                  {onEditarCertificado && (
+                    <button
+                      type="button"
+                      onClick={() => onEditarCertificado(v, false)}
+                      className="p-1.5 rounded hover:bg-gray-100"
+                      title="Editar datos de esta obra antes de generar el certificado corto"
+                    >
+                      <Pencil size={13} style={{ color: ACCENT }} />
+                    </button>
+                  )}
                   <button
                     onClick={() => onDescargarGarantiaCompleta(v)}
                     disabled={descargandoCompleto}
@@ -10001,6 +10029,16 @@ function VentasView({ ventas, movimientos, query, onQuery, onNew, onNewDesdeCoti
                       title="Compartir certificado completo (WhatsApp y otras apps) sin descargarlo"
                     >
                       <Share2 size={13} style={{ color: ACCENT }} />
+                    </button>
+                  )}
+                  {onEditarCertificado && (
+                    <button
+                      type="button"
+                      onClick={() => onEditarCertificado(v, true)}
+                      className="p-1.5 rounded hover:bg-gray-100"
+                      title="Editar datos de esta obra antes de generar el certificado completo"
+                    >
+                      <Pencil size={13} style={{ color: ACCENT }} />
                     </button>
                   )}
                   {v.contratoData ? (
@@ -19257,6 +19295,93 @@ function ActaEntregaForm({ target }) {
         <p className="text-xs mb-3" style={{ color: MUTED }}>
           Remitos de referencia: {target.remisiones.map((r) => r.remito || "s/n").join(", ")}
         </p>
+      )}
+      {msg && <p className="text-xs mb-2" style={{ color: msg.tipo === "ok" ? "#15803D" : "#B91C1C" }}>{msg.texto}</p>}
+      <div className="flex gap-2">
+        <PrimaryButton onClick={descargar} disabled={!!ocupado}>{ocupado === "descargar" ? "Generando..." : "Descargar PDF"}</PrimaryButton>
+        <SecondaryButton onClick={compartir} disabled={!!ocupado}><Share2 size={14} /> {ocupado === "compartir" ? "Generando..." : "Compartir"}</SecondaryButton>
+      </div>
+    </div>
+  );
+}
+
+// Certificado de garantía (corto o completo, según target.completo) con los datos de la venta
+// precargados y 100% editables antes de descargar o compartir — cada obra puede tener su propia
+// particularidad (apartamento distinto, vencimientos de service especiales, etc.) sin tener que
+// tocar el registro permanente de la venta.
+function CertificadoGarantiaForm({ target }) {
+  const [cliente, setCliente] = useState(target.cliente || "");
+  const [obra, setObra] = useState(target.obra || "");
+  const [apartamento, setApartamento] = useState(target.apartamento || "");
+  const [clienteFinal, setClienteFinal] = useState(target.clienteFinal || "");
+  const [fechaVenta, setFechaVenta] = useState(target.fecha || todayISO());
+  const [lineas, setLineas] = useState(target.lineas?.length ? target.lineas : [{ modelo: "", descripcion: "", cantidad: "" }]);
+  const [sinService, setSinService] = useState(!!target.sinService);
+  const [vtoService1, setVtoService1] = useState(target.vtoService1 || "");
+  const [vtoService2, setVtoService2] = useState(target.vtoService2 || "");
+  const [msg, setMsg] = useState(null);
+  const [ocupado, setOcupado] = useState("");
+
+  const generate = target.completo ? generateGarantiaCompletaPdf : generateGarantiaPdf;
+  const download = target.completo ? downloadGarantiaCompletaPdf : downloadGarantiaPdf;
+  const nombreArchivo = target.completo ? nombreArchivoGarantiaCompleta : nombreArchivoGarantia;
+
+  const datos = () => ({
+    cliente, obra, apartamento, clienteFinal, fechaVenta,
+    lineas: lineas
+      .filter((l) => (l.modelo || "").trim() || (l.descripcion || "").trim())
+      .map((l) => ({ ...l, cantidad: Number(l.cantidad) || 0 })),
+    sinService, vtoService1: sinService ? "" : vtoService1, vtoService2: sinService ? "" : vtoService2,
+  });
+
+  const descargar = async () => {
+    setMsg(null);
+    setOcupado("descargar");
+    try {
+      await download(datos());
+      setMsg({ tipo: "ok", texto: "Certificado descargado." });
+    } catch (e) {
+      setMsg({ tipo: "error", texto: mensajeErrorDocumento(e, "No se pudo generar el certificado. Probá de nuevo.") });
+    }
+    setOcupado("");
+  };
+
+  const compartir = async () => {
+    setMsg(null);
+    setOcupado("compartir");
+    try {
+      const d = datos();
+      const bytes = await generate(d);
+      const ok = await compartirArchivo(bytes, nombreArchivo(d), `Certificado de garantía — ${d.cliente || ""}`);
+      if (!ok) await download(d);
+      setMsg({ tipo: "ok", texto: ok ? "Certificado compartido." : "Este dispositivo no permite compartir archivos — se descargó el PDF." });
+    } catch (e) {
+      setMsg({ tipo: "error", texto: mensajeErrorDocumento(e, "No se pudo compartir el certificado. Probá de nuevo.") });
+    }
+    setOcupado("");
+  };
+
+  return (
+    <div>
+      <p className="text-xs mb-3" style={{ color: MUTED }}>
+        Revisá los datos antes de generar — podés editar cualquier campo para esta obra en particular, sin que afecte el registro de la venta.
+      </p>
+      <Field label="Cliente"><TextInput value={cliente} onChange={(e) => setCliente(e.target.value)} /></Field>
+      <Field label="Obra"><TextInput value={obra} onChange={(e) => setObra(e.target.value)} /></Field>
+      <Field label="Apartamento / unidad (opcional)"><TextInput value={apartamento} onChange={(e) => setApartamento(e.target.value)} /></Field>
+      <Field label="Cliente final (opcional)"><TextInput value={clienteFinal} onChange={(e) => setClienteFinal(e.target.value)} /></Field>
+      <Field label="Fecha de venta"><TextInput type="date" value={fechaVenta} onChange={(e) => setFechaVenta(e.target.value)} /></Field>
+      <p className="text-[11px] font-semibold uppercase tracking-wide mb-1 mt-3" style={{ color: MUTED }}>Equipos</p>
+      <ActaEntregaLineas lineas={lineas} onChange={setLineas} />
+      <label className="flex items-center gap-2 text-xs mb-2" style={{ color: INK }}>
+        <input type="checkbox" checked={sinService} onChange={(e) => setSinService(e.target.checked)} />
+        Sin service (venta solo de accesorios)
+      </label>
+      {!sinService && (
+        <div className="flex gap-3 flex-wrap">
+          <Field label="Vencimiento service 1 (12m)"><TextInput type="date" value={vtoService1} onChange={(e) => setVtoService1(e.target.value)} /></Field>
+          <Field label="Vencimiento service 2 (24m)"><TextInput type="date" value={vtoService2} onChange={(e) => setVtoService2(e.target.value)} /></Field>
+        </div>
       )}
       {msg && <p className="text-xs mb-2" style={{ color: msg.tipo === "ok" ? "#15803D" : "#B91C1C" }}>{msg.texto}</p>}
       <div className="flex gap-2">

@@ -4132,7 +4132,7 @@ export default function App() {
     setDescargandoId(venta.id + ":garantia");
     setPdfError("");
     try {
-      await downloadGarantiaPdf(venta);
+      await downloadGarantiaPdf(venta, productos);
     } catch (e) {
       console.error("Error generando certificado de garantía", e);
       setPdfError(mensajeErrorDocumento(e, "No se pudo generar el certificado de garantía. Probá de nuevo."));
@@ -4144,7 +4144,7 @@ export default function App() {
     setDescargandoId(venta.id + ":garantia-completa");
     setPdfError("");
     try {
-      await downloadGarantiaCompletaPdf(venta);
+      await downloadGarantiaCompletaPdf(venta, productos);
     } catch (e) {
       console.error("Error generando certificado de garantía completo", e);
       setPdfError(mensajeErrorDocumento(e, "No se pudo generar el certificado de garantía completo. Probá de nuevo."));
@@ -4159,9 +4159,9 @@ export default function App() {
     setDescargandoId(venta.id + ":garantia-compartir");
     setPdfError("");
     try {
-      const bytes = await generateGarantiaPdf(venta);
+      const bytes = await generateGarantiaPdf(venta, productos);
       const ok = await compartirArchivo(bytes, nombreArchivoGarantia(venta), `Certificado de garantía — ${venta.cliente || ""}`);
-      if (!ok) await downloadGarantiaPdf(venta);
+      if (!ok) await downloadGarantiaPdf(venta, productos);
     } catch (e) {
       console.error("Error compartiendo certificado de garantía", e);
       setPdfError(mensajeErrorDocumento(e, "No se pudo compartir el certificado de garantía. Probá de nuevo."));
@@ -4173,9 +4173,9 @@ export default function App() {
     setDescargandoId(venta.id + ":garantia-completa-compartir");
     setPdfError("");
     try {
-      const bytes = await generateGarantiaCompletaPdf(venta);
+      const bytes = await generateGarantiaCompletaPdf(venta, productos);
       const ok = await compartirArchivo(bytes, nombreArchivoGarantiaCompleta(venta), `Certificado de garantía — ${venta.cliente || ""}`);
-      if (!ok) await downloadGarantiaCompletaPdf(venta);
+      if (!ok) await downloadGarantiaCompletaPdf(venta, productos);
     } catch (e) {
       console.error("Error compartiendo certificado de garantía completo", e);
       setPdfError(mensajeErrorDocumento(e, "No se pudo compartir el certificado de garantía completo. Probá de nuevo."));
@@ -4193,9 +4193,9 @@ export default function App() {
         cliente: venta.cliente, obra: venta.obra, razonSocial: "", fecha: venta.fechaVenta,
         lineas: venta.lineas || [], remisiones, observaciones: "",
       };
-      const bytes = await generateActaEntregaPdf(datosActa);
+      const bytes = await generateActaEntregaPdf(datosActa, productos);
       const ok = await compartirArchivo(bytes, nombreArchivoActaEntrega(datosActa), `Acta de entrega de mercadería — ${venta.cliente || ""}`);
-      if (!ok) await downloadActaEntregaPdf(datosActa);
+      if (!ok) await downloadActaEntregaPdf(datosActa, productos);
     } catch (e) {
       console.error("Error compartiendo acta de entrega", e);
       setPdfError(mensajeErrorDocumento(e, "No se pudo compartir el acta de entrega. Probá de nuevo."));
@@ -6347,14 +6347,14 @@ export default function App() {
         )}
       </Drawer>
       <Drawer open={drawer === "acta-entrega"} onClose={() => { setDrawer(null); setActaEntregaTarget(null); }} title="Acta de entrega de mercadería">
-        {actaEntregaTarget && <ActaEntregaForm target={actaEntregaTarget} />}
+        {actaEntregaTarget && <ActaEntregaForm target={actaEntregaTarget} productos={productos} />}
       </Drawer>
       <Drawer
         open={drawer === "certificado-garantia"}
         onClose={() => { setDrawer(null); setCertificadoTarget(null); }}
         title={certificadoTarget?.completo ? "Certificado de garantía completo" : "Certificado de garantía"}
       >
-        {certificadoTarget && <CertificadoGarantiaForm target={certificadoTarget} />}
+        {certificadoTarget && <CertificadoGarantiaForm target={certificadoTarget} productos={productos} />}
       </Drawer>
       <Drawer open={drawer === "pedido-facturacion"} onClose={() => { setDrawer(null); setPedidoTarget(null); setPedidoAnticipoTarget(null); setPedidoServiceTarget(null); }} title="Pedido de facturación">
         {pedidoTarget && (
@@ -19235,7 +19235,7 @@ function ActaEntregaLineas({ lineas, onChange }) {
 // Formulario del acta de entrega de mercadería de una obra — precargado con lo efectivamente
 // entregado (ver abrirActaEntrega en ObraGrupo), 100% editable antes de descargar. No persiste
 // nada en Firestore: es un documento que se genera al vuelo, igual que el Certificado de Garantía.
-function ActaEntregaForm({ target }) {
+function ActaEntregaForm({ target, productos }) {
   const [cliente, setCliente] = useState(target.cliente || "");
   const [obra, setObra] = useState(target.obra || "");
   const [razonSocial, setRazonSocial] = useState(target.razonSocial || "");
@@ -19258,7 +19258,7 @@ function ActaEntregaForm({ target }) {
     setMsg(null);
     setOcupado("descargar");
     try {
-      await downloadActaEntregaPdf(datos());
+      await downloadActaEntregaPdf(datos(), productos);
       setMsg({ tipo: "ok", texto: "Acta descargada." });
     } catch (e) {
       setMsg({ tipo: "error", texto: mensajeErrorDocumento(e, "No se pudo generar el acta de entrega. Probá de nuevo.") });
@@ -19271,9 +19271,9 @@ function ActaEntregaForm({ target }) {
     setOcupado("compartir");
     try {
       const d = datos();
-      const bytes = await generateActaEntregaPdf(d);
+      const bytes = await generateActaEntregaPdf(d, productos);
       const ok = await compartirArchivo(bytes, nombreArchivoActaEntrega(d), `Acta de entrega de mercadería — ${d.cliente || ""}`);
-      if (!ok) await downloadActaEntregaPdf(d);
+      if (!ok) await downloadActaEntregaPdf(d, productos);
       setMsg({ tipo: "ok", texto: ok ? "Acta compartida." : "Este dispositivo no permite compartir archivos — se descargó el PDF." });
     } catch (e) {
       setMsg({ tipo: "error", texto: mensajeErrorDocumento(e, "No se pudo compartir el acta de entrega. Probá de nuevo.") });
@@ -19311,7 +19311,7 @@ function ActaEntregaForm({ target }) {
 // precargados y 100% editables antes de descargar o compartir — cada obra puede tener su propia
 // particularidad (apartamento distinto, vencimientos de service especiales, etc.) sin tener que
 // tocar el registro permanente de la venta.
-function CertificadoGarantiaForm({ target }) {
+function CertificadoGarantiaForm({ target, productos }) {
   const [cliente, setCliente] = useState(target.cliente || "");
   const [obra, setObra] = useState(target.obra || "");
   const [apartamento, setApartamento] = useState(target.apartamento || "");
@@ -19343,7 +19343,7 @@ function CertificadoGarantiaForm({ target }) {
     setMsg(null);
     setOcupado("descargar");
     try {
-      await download(datos());
+      await download(datos(), productos);
       setMsg({ tipo: "ok", texto: "Certificado descargado." });
     } catch (e) {
       setMsg({ tipo: "error", texto: mensajeErrorDocumento(e, "No se pudo generar el certificado. Probá de nuevo.") });
@@ -19356,9 +19356,9 @@ function CertificadoGarantiaForm({ target }) {
     setOcupado("compartir");
     try {
       const d = datos();
-      const bytes = await generate(d);
+      const bytes = await generate(d, productos);
       const ok = await compartirArchivo(bytes, nombreArchivo(d), `Certificado de garantía — ${d.cliente || ""}`);
-      if (!ok) await download(d);
+      if (!ok) await download(d, productos);
       setMsg({ tipo: "ok", texto: ok ? "Certificado compartido." : "Este dispositivo no permite compartir archivos — se descargó el PDF." });
     } catch (e) {
       setMsg({ tipo: "error", texto: mensajeErrorDocumento(e, "No se pudo compartir el certificado. Probá de nuevo.") });

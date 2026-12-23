@@ -1086,7 +1086,7 @@ export async function downloadPresupuestoReparacionPdf(presupuesto) {
 }
 
 // ---------- Certificado de garantía (obra vendida desde una cotización Ganada) ----------
-export async function generateGarantiaPdf(venta) {
+export async function generateGarantiaPdf(venta, productos = []) {
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -1101,9 +1101,10 @@ export async function generateGarantiaPdf(venta) {
 
   const lineas = venta.lineas || [];
 
-  const colModelo = 150;
+  const colModelo = 110;
+  const colFoto = 45;
   const colCant = 50;
-  const colDescripcion = CONTENT_W - colModelo - colCant;
+  const colDescripcion = CONTENT_W - colModelo - colFoto - colCant;
 
   let page = pdf.addPage([PAGE_W, PAGE_H]);
   let y = PAGE_H - MARGIN;
@@ -1126,6 +1127,14 @@ export async function generateGarantiaPdf(venta) {
     const f = isBold ? bold : font;
     const w = f.widthOfTextAtSize(str, size);
     text(str, cellX + cellW / 2 - w / 2, cellTopY - cellH / 2 - 3, { size, bold: isBold, color });
+  }
+  function drawImageContained(img, cellX, cellTopY, cellW, cellH, pad = 3) {
+    const maxW = cellW - pad * 2;
+    const maxH = cellH - pad * 2;
+    const scale = Math.min(maxW / img.width, maxH / img.height);
+    const iw = img.width * scale;
+    const ih = img.height * scale;
+    page.drawImage(img, { x: cellX + cellW / 2 - iw / 2, y: cellTopY - cellH / 2 - ih / 2, width: iw, height: ih });
   }
 
   // Header
@@ -1193,35 +1202,43 @@ export async function generateGarantiaPdf(venta) {
   introLines.forEach((line, i) => text(line, MARGIN, y - i * 10, { size: 7.5, color: MUTED }));
   y -= introLines.length * 10 + 10;
 
-  // Tabla de equipos: Modelo | Descripción | Cantidad
+  // Tabla de equipos: Modelo | Foto | Descripción | Cantidad
   ensureSpace(40);
   function drawHeader() {
     const startX = MARGIN;
     rect(startX, y - 18, CONTENT_W, 18, { fill: ACCENT_LIGHT });
     let cx = startX;
-    [["Modelo", colModelo], ["Descripción", colDescripcion], ["Cantidad", colCant]].forEach(([label, w]) => {
+    [["Modelo", colModelo], ["Foto", colFoto], ["Descripción", colDescripcion], ["Cantidad", colCant]].forEach(([label, w]) => {
       centerText(label, cx, y, w, 18, { bold: true, color: ACCENT });
       cx += w;
     });
     y -= 18;
   }
   drawHeader();
-  lineas.forEach((l) => {
-    const modeloLines = wrapText(font, l.modelo || "", 7.5, colModelo - 8);
+  for (const l of lineas) {
+    const modeloLines = wrapCodigo(font, l.modelo || "", 7.5, colModelo - 8);
     const descLines = wrapText(font, l.descripcion || "", 7.5, colDescripcion - 8);
-    const h = Math.max(modeloLines.length * 9 + 7, descLines.length * 9 + 7, 16);
+    const foto = productos.find((p) => p.nombre === l.modelo)?.foto || "";
+    const h = Math.max(modeloLines.length * 9 + 7, descLines.length * 9 + 7, foto ? colFoto - 4 : 0, 16);
     ensureSpace(h);
     if (y === PAGE_H - MARGIN) drawHeader();
     rect(MARGIN, y - h, colModelo, h, { border: BORDER });
     const modeloTop = y - (h - modeloLines.length * 9) / 2 - 7;
     modeloLines.forEach((line, i) => text(line, MARGIN + 4, modeloTop - i * 9, { size: 7.5 }));
-    rect(MARGIN + colModelo, y - h, colDescripcion, h, { border: BORDER });
+    rect(MARGIN + colModelo, y - h, colFoto, h, { border: BORDER });
+    if (foto) {
+      try {
+        const img = await embedImagenDataUrl(pdf, foto);
+        drawImageContained(img, MARGIN + colModelo, y, colFoto, h);
+      } catch (e) { /* skip broken image */ }
+    }
+    rect(MARGIN + colModelo + colFoto, y - h, colDescripcion, h, { border: BORDER });
     const descTop = y - (h - descLines.length * 9) / 2 - 7;
-    descLines.forEach((line, i) => text(line, MARGIN + colModelo + 4, descTop - i * 9, { size: 7.5 }));
-    rect(MARGIN + colModelo + colDescripcion, y - h, colCant, h, { border: BORDER });
-    centerText(String(l.cantidad ?? ""), MARGIN + colModelo + colDescripcion, y, colCant, h, { size: 7.5 });
+    descLines.forEach((line, i) => text(line, MARGIN + colModelo + colFoto + 4, descTop - i * 9, { size: 7.5 }));
+    rect(MARGIN + colModelo + colFoto + colDescripcion, y - h, colCant, h, { border: BORDER });
+    centerText(String(l.cantidad ?? ""), MARGIN + colModelo + colFoto + colDescripcion, y, colCant, h, { size: 7.5 });
     y -= h;
-  });
+  }
 
   y -= 14;
 
@@ -1274,8 +1291,8 @@ export function nombreArchivoGarantia(venta) {
   return `${partes.join("_")}.pdf`;
 }
 
-export async function downloadGarantiaPdf(venta) {
-  const bytes = await generateGarantiaPdf(venta);
+export async function downloadGarantiaPdf(venta, productos = []) {
+  const bytes = await generateGarantiaPdf(venta, productos);
   downloadBlob(bytes, nombreArchivoGarantia(venta), "application/pdf");
 }
 
@@ -1613,7 +1630,7 @@ const TERMINOS_GARANTIA_BASE = [
   },
 ];
 
-export async function generateGarantiaCompletaPdf(venta) {
+export async function generateGarantiaCompletaPdf(venta, productos = []) {
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -1627,10 +1644,11 @@ export async function generateGarantiaCompletaPdf(venta) {
   const firmaImg = firmaBytes ? await pdf.embedPng(firmaBytes) : null;
 
   const lineas = venta.lineas || [];
-  const colModelo = 110;
-  const colCant = 40;
-  const colSerie = 90;
-  const colDescripcion = CONTENT_W - colModelo - colCant - colSerie;
+  const colModelo = 90;
+  const colFoto = 45;
+  const colCant = 35;
+  const colSerie = 70;
+  const colDescripcion = CONTENT_W - colModelo - colFoto - colCant - colSerie;
 
   let page = pdf.addPage([PAGE_W, PAGE_H]);
   let y = PAGE_H - MARGIN;
@@ -1653,6 +1671,14 @@ export async function generateGarantiaCompletaPdf(venta) {
     const f = isBold ? bold : font;
     const w = f.widthOfTextAtSize(str, size);
     text(str, cellX + cellW / 2 - w / 2, cellTopY - cellH / 2 - 3, { size, bold: isBold, color });
+  }
+  function drawImageContained(img, cellX, cellTopY, cellW, cellH, pad = 3) {
+    const maxW = cellW - pad * 2;
+    const maxH = cellH - pad * 2;
+    const scale = Math.min(maxW / img.width, maxH / img.height);
+    const iw = img.width * scale;
+    const ih = img.height * scale;
+    page.drawImage(img, { x: cellX + cellW / 2 - iw / 2, y: cellTopY - cellH / 2 - ih / 2, width: iw, height: ih });
   }
   function drawParrafo(str, opts = {}) {
     const size = opts.size || 8;
@@ -1744,17 +1770,18 @@ export async function generateGarantiaCompletaPdf(venta) {
     const startX = MARGIN;
     rect(startX, y - 18, CONTENT_W, 18, { fill: ACCENT_LIGHT });
     let cx = startX;
-    [["Producto / Descripción", colDescripcion], ["Modelo", colModelo], ["Cantidad", colCant], ["N° de serie", colSerie]].forEach(([label, w]) => {
+    [["Producto / Descripción", colDescripcion], ["Modelo", colModelo], ["Foto", colFoto], ["Cantidad", colCant], ["N° de serie", colSerie]].forEach(([label, w]) => {
       centerText(label, cx, y, w, 18, { bold: true, color: ACCENT });
       cx += w;
     });
     y -= 18;
   }
   drawHeaderEquipos();
-  lineas.forEach((l) => {
+  for (const l of lineas) {
     const descLines = wrapText(font, l.descripcion || "", 7.5, colDescripcion - 8);
-    const modeloLines = wrapText(font, l.modelo || "", 7.5, colModelo - 8);
-    const h = Math.max(descLines.length * 9 + 7, modeloLines.length * 9 + 7, 16);
+    const modeloLines = wrapCodigo(font, l.modelo || "", 7.5, colModelo - 8);
+    const foto = productos.find((p) => p.nombre === l.modelo)?.foto || "";
+    const h = Math.max(descLines.length * 9 + 7, modeloLines.length * 9 + 7, foto ? colFoto - 4 : 0, 16);
     ensureSpace(h);
     if (y === PAGE_H - MARGIN) drawHeaderEquipos();
     let cx = MARGIN;
@@ -1766,12 +1793,20 @@ export async function generateGarantiaCompletaPdf(venta) {
     const modeloTop = y - (h - modeloLines.length * 9) / 2 - 7;
     modeloLines.forEach((line, i) => text(line, cx + 4, modeloTop - i * 9, { size: 7.5 }));
     cx += colModelo;
+    rect(cx, y - h, colFoto, h, { border: BORDER });
+    if (foto) {
+      try {
+        const img = await embedImagenDataUrl(pdf, foto);
+        drawImageContained(img, cx, y, colFoto, h);
+      } catch (e) { /* skip broken image */ }
+    }
+    cx += colFoto;
     rect(cx, y - h, colCant, h, { border: BORDER });
     centerText(String(l.cantidad ?? ""), cx, y, colCant, h, { size: 7.5 });
     cx += colCant;
     rect(cx, y - h, colSerie, h, { border: BORDER });
     y -= h;
-  });
+  }
   y -= 14;
 
   // Vencimientos de service — si la venta es sin service (solo accesorios), no hay nada que mostrar
@@ -1842,8 +1877,8 @@ export function nombreArchivoGarantiaCompleta(venta) {
   return `${partes.join("_")}.pdf`;
 }
 
-export async function downloadGarantiaCompletaPdf(venta) {
-  const bytes = await generateGarantiaCompletaPdf(venta);
+export async function downloadGarantiaCompletaPdf(venta, productos = []) {
+  const bytes = await generateGarantiaCompletaPdf(venta, productos);
   downloadBlob(bytes, nombreArchivoGarantiaCompleta(venta), "application/pdf");
 }
 
@@ -1852,7 +1887,7 @@ export async function downloadGarantiaCompletaPdf(venta) {
 // fábrica), esta acta es por OBRA completa (puede juntar aire + cocina + termo, varias
 // cotizaciones) y su único objeto es dejar constancia de que el cliente recibió conforme la
 // mercadería — no menciona vencimientos de service ni términos y condiciones de garantía.
-export async function generateActaEntregaPdf(datos) {
+export async function generateActaEntregaPdf(datos, productos = []) {
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -1868,9 +1903,10 @@ export async function generateActaEntregaPdf(datos) {
   const lineas = datos.lineas || [];
   const remisiones = datos.remisiones || [];
 
-  const colModelo = 150;
+  const colModelo = 110;
+  const colFoto = 45;
   const colCant = 60;
-  const colDescripcion = CONTENT_W - colModelo - colCant;
+  const colDescripcion = CONTENT_W - colModelo - colFoto - colCant;
 
   let page = pdf.addPage([PAGE_W, PAGE_H]);
   let y = PAGE_H - MARGIN;
@@ -1893,6 +1929,14 @@ export async function generateActaEntregaPdf(datos) {
     const f = isBold ? bold : font;
     const w = f.widthOfTextAtSize(str, size);
     text(str, cellX + cellW / 2 - w / 2, cellTopY - cellH / 2 - 3, { size, bold: isBold, color });
+  }
+  function drawImageContained(img, cellX, cellTopY, cellW, cellH, pad = 3) {
+    const maxW = cellW - pad * 2;
+    const maxH = cellH - pad * 2;
+    const scale = Math.min(maxW / img.width, maxH / img.height);
+    const iw = img.width * scale;
+    const ih = img.height * scale;
+    page.drawImage(img, { x: cellX + cellW / 2 - iw / 2, y: cellTopY - cellH / 2 - ih / 2, width: iw, height: ih });
   }
 
   // Header
@@ -1953,35 +1997,43 @@ export async function generateActaEntregaPdf(datos) {
   introLines.forEach((line, i) => text(line, MARGIN, y - i * 10, { size: 7.5, color: MUTED }));
   y -= introLines.length * 10 + 10;
 
-  // Tabla de equipos: Modelo | Descripción | Cantidad
+  // Tabla de equipos: Modelo | Foto | Descripción | Cantidad
   ensureSpace(40);
   function drawHeader() {
     const startX = MARGIN;
     rect(startX, y - 18, CONTENT_W, 18, { fill: ACCENT_LIGHT });
     let cx = startX;
-    [["Modelo", colModelo], ["Descripción", colDescripcion], ["Cantidad entregada", colCant]].forEach(([label, w]) => {
+    [["Modelo", colModelo], ["Foto", colFoto], ["Descripción", colDescripcion], ["Cantidad entregada", colCant]].forEach(([label, w]) => {
       centerText(label, cx, y, w, 18, { bold: true, color: ACCENT });
       cx += w;
     });
     y -= 18;
   }
   drawHeader();
-  lineas.forEach((l) => {
-    const modeloLines = wrapText(font, l.modelo || "", 7.5, colModelo - 8);
+  for (const l of lineas) {
+    const modeloLines = wrapCodigo(font, l.modelo || "", 7.5, colModelo - 8);
     const descLines = wrapText(font, l.descripcion || "", 7.5, colDescripcion - 8);
-    const h = Math.max(modeloLines.length * 9 + 7, descLines.length * 9 + 7, 16);
+    const foto = productos.find((p) => p.nombre === l.modelo)?.foto || "";
+    const h = Math.max(modeloLines.length * 9 + 7, descLines.length * 9 + 7, foto ? colFoto - 4 : 0, 16);
     ensureSpace(h);
     if (y === PAGE_H - MARGIN) drawHeader();
     rect(MARGIN, y - h, colModelo, h, { border: BORDER });
     const modeloTop = y - (h - modeloLines.length * 9) / 2 - 7;
     modeloLines.forEach((line, i) => text(line, MARGIN + 4, modeloTop - i * 9, { size: 7.5 }));
-    rect(MARGIN + colModelo, y - h, colDescripcion, h, { border: BORDER });
+    rect(MARGIN + colModelo, y - h, colFoto, h, { border: BORDER });
+    if (foto) {
+      try {
+        const img = await embedImagenDataUrl(pdf, foto);
+        drawImageContained(img, MARGIN + colModelo, y, colFoto, h);
+      } catch (e) { /* skip broken image */ }
+    }
+    rect(MARGIN + colModelo + colFoto, y - h, colDescripcion, h, { border: BORDER });
     const descTop = y - (h - descLines.length * 9) / 2 - 7;
-    descLines.forEach((line, i) => text(line, MARGIN + colModelo + 4, descTop - i * 9, { size: 7.5 }));
-    rect(MARGIN + colModelo + colDescripcion, y - h, colCant, h, { border: BORDER });
-    centerText(String(l.cantidad ?? ""), MARGIN + colModelo + colDescripcion, y, colCant, h, { size: 7.5 });
+    descLines.forEach((line, i) => text(line, MARGIN + colModelo + colFoto + 4, descTop - i * 9, { size: 7.5 }));
+    rect(MARGIN + colModelo + colFoto + colDescripcion, y - h, colCant, h, { border: BORDER });
+    centerText(String(l.cantidad ?? ""), MARGIN + colModelo + colFoto + colDescripcion, y, colCant, h, { size: 7.5 });
     y -= h;
-  });
+  }
 
   y -= 14;
 
@@ -2050,8 +2102,8 @@ export function nombreArchivoActaEntrega(datos) {
   return `${partes.join("_")}.pdf`;
 }
 
-export async function downloadActaEntregaPdf(datos) {
-  const bytes = await generateActaEntregaPdf(datos);
+export async function downloadActaEntregaPdf(datos, productos = []) {
+  const bytes = await generateActaEntregaPdf(datos, productos);
   downloadBlob(bytes, nombreArchivoActaEntrega(datos), "application/pdf");
 }
 

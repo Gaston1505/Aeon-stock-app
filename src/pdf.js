@@ -1887,6 +1887,15 @@ export async function downloadGarantiaCompletaPdf(venta, productos = []) {
 // fábrica), esta acta es por OBRA completa (puede juntar aire + cocina + termo, varias
 // cotizaciones) y su único objeto es dejar constancia de que el cliente recibió conforme la
 // mercadería — no menciona vencimientos de service ni términos y condiciones de garantía.
+
+// Editable por obra (datos.declaracionTexto) — una entrega parcial o con alguna condición
+// particular de la obra puede necesitar otra redacción en vez de "recibido en forma completa, sin
+// reclamo alguno".
+export const TEXTO_ACTA_DECLARACION_DEFAULT =
+  "Mediante la firma del presente documento, el abajo firmante declara haber recibido en forma completa y en " +
+  "perfectas condiciones la mercadería detallada en esta acta, no teniendo reclamo ni observación alguna que " +
+  "formular, y da por cerrada la entrega de mercadería correspondiente a la obra indicada.";
+
 export async function generateActaEntregaPdf(datos, productos = []) {
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
@@ -2059,13 +2068,7 @@ export async function generateActaEntregaPdf(datos, productos = []) {
 
   // Declaración y firmas
   ensureSpace(90);
-  const declaracionLines = wrapText(
-    font,
-    "Mediante la firma del presente documento, el abajo firmante declara haber recibido en forma completa y en " +
-      "perfectas condiciones la mercadería detallada en esta acta, no teniendo reclamo ni observación alguna que " +
-      "formular, y da por cerrada la entrega de mercadería correspondiente a la obra indicada.",
-    7, CONTENT_W
-  );
+  const declaracionLines = wrapText(font, datos.declaracionTexto || TEXTO_ACTA_DECLARACION_DEFAULT, 7, CONTENT_W);
   declaracionLines.forEach((line, i) => text(line, MARGIN, y - i * 9, { size: 7, color: MUTED }));
   y -= declaracionLines.length * 9 + 24;
 

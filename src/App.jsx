@@ -31,7 +31,7 @@ import {
   downloadListaPdf, generateListaPdf, nombreArchivoLista, downloadGarantiaPdf, downloadGarantiaCompletaPdf,
   generateGarantiaPdf, nombreArchivoGarantia, generateGarantiaCompletaPdf, nombreArchivoGarantiaCompleta,
   downloadActaEntregaPdf, generateActaEntregaPdf, nombreArchivoActaEntrega,
-  TEXTO_GARANTIA_CORTO_DEFAULT, TEXTO_GARANTIA_COMPLETO_DEFAULT,
+  TEXTO_GARANTIA_CORTO_DEFAULT, TEXTO_GARANTIA_COMPLETO_DEFAULT, TEXTO_ACTA_DECLARACION_DEFAULT,
   downloadFacturaMantenimientoPdf, generateFacturaMantenimientoPdf, nombreArchivoFacturaMantenimiento,
   asuntoMailMantenimientoCliente, textoMailMantenimientoCliente,
   downloadArmadoCombinacionPdf, nombreArchivoArmadoCombinacion,
@@ -19242,6 +19242,7 @@ function ActaEntregaForm({ target, productos }) {
   const [fecha, setFecha] = useState(target.fecha || todayISO());
   const [lineas, setLineas] = useState(target.lineas?.length ? target.lineas : [{ modelo: "", descripcion: "", cantidad: "" }]);
   const [observaciones, setObservaciones] = useState("");
+  const [declaracionTexto, setDeclaracionTexto] = useState(target.declaracionTexto || TEXTO_ACTA_DECLARACION_DEFAULT);
   const [msg, setMsg] = useState(null);
   const [ocupado, setOcupado] = useState("");
 
@@ -19252,6 +19253,7 @@ function ActaEntregaForm({ target, productos }) {
       .map((l) => ({ ...l, cantidad: Number(l.cantidad) || 0 })),
     remisiones: target.remisiones || [],
     observaciones: observaciones.trim(),
+    declaracionTexto: declaracionTexto.trim() || TEXTO_ACTA_DECLARACION_DEFAULT,
   });
 
   const descargar = async () => {
@@ -19298,6 +19300,16 @@ function ActaEntregaForm({ target, productos }) {
           Remitos de referencia: {target.remisiones.map((r) => r.remito || "s/n").join(", ")}
         </p>
       )}
+      <div className="flex items-center justify-between mt-3 mb-1">
+        <p className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: MUTED }}>Texto de la declaración de conformidad</p>
+        <button type="button" onClick={() => setDeclaracionTexto(TEXTO_ACTA_DECLARACION_DEFAULT)} className="text-xs" style={{ color: ACCENT }}>
+          Restaurar texto estándar
+        </button>
+      </div>
+      <p className="text-xs mb-1.5" style={{ color: MUTED }}>
+        Por defecto dice que se recibió todo completo y sin reclamos — editalo si esta entrega es parcial o tiene alguna condición particular.
+      </p>
+      <div className="mb-3"><Textarea rows={5} value={declaracionTexto} onChange={(e) => setDeclaracionTexto(e.target.value)} /></div>
       {msg && <p className="text-xs mb-2" style={{ color: msg.tipo === "ok" ? "#15803D" : "#B91C1C" }}>{msg.texto}</p>}
       <div className="flex gap-2">
         <PrimaryButton onClick={descargar} disabled={!!ocupado}>{ocupado === "descargar" ? "Generando..." : "Descargar PDF"}</PrimaryButton>

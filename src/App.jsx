@@ -5781,7 +5781,7 @@ export default function App() {
             onCompartirGarantiaCompleta={handleCompartirGarantiaCompletaPdf}
             onEditarCertificado={(v, completo) => {
               setCertificadoTarget({
-                completo,
+                ventaId: v.id, completo,
                 cliente: v.cliente, obra: v.obra, apartamento: v.apartamento, clienteFinal: v.clienteFinal,
                 fecha: v.fechaVenta,
                 lineas: (v.lineas || []).length ? v.lineas : [{ modelo: "", descripcion: "", cantidad: "" }],
@@ -5796,10 +5796,12 @@ export default function App() {
             }}
             onGenerarActaEntrega={(v, remisiones) => {
               setActaEntregaTarget({
-                cliente: v.cliente, obra: v.obra, razonSocial: "",
+                ventaId: v.id,
+                cliente: v.cliente, obra: v.obra, razonSocial: v.razonSocial || "",
                 fecha: v.fechaVenta,
                 lineas: (v.lineas || []).length ? v.lineas : [{ modelo: "", descripcion: "", cantidad: "" }],
                 remisiones,
+                declaracionTexto: v.declaracionTexto,
               });
               setDrawer("acta-entrega");
             }}
@@ -19233,8 +19235,10 @@ function ActaEntregaLineas({ lineas, onChange }) {
 }
 
 // Formulario del acta de entrega de mercadería de una obra — precargado con lo efectivamente
-// entregado (ver abrirActaEntrega en ObraGrupo), 100% editable antes de descargar. No persiste
-// nada en Firestore: es un documento que se genera al vuelo, igual que el Certificado de Garantía.
+// entregado (ver abrirActaEntrega en ObraGrupo), 100% editable antes de descargar. Si target trae
+// ventaId (se abrió desde una ficha de Garantías), lo editado se guarda en esa venta al generar el
+// documento, para no tener que volver a cargarlo cada vez. Si se abrió desde una obra de
+// Cotizaciones (sin venta puntual detrás) no hay dónde guardarlo y queda solo en el PDF.
 function ActaEntregaForm({ target, productos }) {
   const [cliente, setCliente] = useState(target.cliente || "");
   const [obra, setObra] = useState(target.obra || "");
@@ -19256,11 +19260,21 @@ function ActaEntregaForm({ target, productos }) {
     declaracionTexto: declaracionTexto.trim() || TEXTO_ACTA_DECLARACION_DEFAULT,
   });
 
+  const guardarEnVenta = (d) => {
+    if (!target.ventaId) return;
+    updateItem(COLLECTIONS.ventas, target.ventaId, {
+      cliente: d.cliente, obra: d.obra, fechaVenta: d.fecha, lineas: d.lineas,
+      razonSocial: d.razonSocial, declaracionTexto: d.declaracionTexto,
+    });
+  };
+
   const descargar = async () => {
     setMsg(null);
     setOcupado("descargar");
     try {
-      await downloadActaEntregaPdf(datos(), productos);
+      const d = datos();
+      await downloadActaEntregaPdf(d, productos);
+      guardarEnVenta(d);
       setMsg({ tipo: "ok", texto: "Acta descargada." });
     } catch (e) {
       setMsg({ tipo: "error", texto: mensajeErrorDocumento(e, "No se pudo generar el acta de entrega. Probá de nuevo.") });
@@ -19276,6 +19290,7 @@ function ActaEntregaForm({ target, productos }) {
       const bytes = await generateActaEntregaPdf(d, productos);
       const ok = await compartirArchivo(bytes, nombreArchivoActaEntrega(d), `Acta de entrega de mercadería — ${d.cliente || ""}`);
       if (!ok) await downloadActaEntregaPdf(d, productos);
+      guardarEnVenta(d);
       setMsg({ tipo: "ok", texto: ok ? "Acta compartida." : "Este dispositivo no permite compartir archivos — se descargó el PDF." });
     } catch (e) {
       setMsg({ tipo: "error", texto: mensajeErrorDocumento(e, "No se pudo compartir el acta de entrega. Probá de nuevo.") });
@@ -19287,6 +19302,7 @@ function ActaEntregaForm({ target, productos }) {
     <div>
       <p className="text-xs mb-3" style={{ color: MUTED }}>
         Junta todo lo que ya salió de depósito para esta obra, sin importar el rubro (aire, cocina, termo). Revisá modelos y cantidades antes de descargar — podés editarlos, agregar o sacar líneas.
+        {target.ventaId && " Lo que edites acá queda guardado en esta venta, no hace falta volver a cargarlo la próxima vez."}
       </p>
       <Field label="Cliente"><TextInput value={cliente} onChange={(e) => setCliente(e.target.value)} /></Field>
       <Field label="Razón social (opcional)"><TextInput value={razonSocial} onChange={(e) => setRazonSocial(e.target.value)} /></Field>
@@ -19321,8 +19337,8 @@ function ActaEntregaForm({ target, productos }) {
 
 // Certificado de garantía (corto o completo, según target.completo) con los datos de la venta
 // precargados y 100% editables antes de descargar o compartir — cada obra puede tener su propia
-// particularidad (apartamento distinto, vencimientos de service especiales, etc.) sin tener que
-// tocar el registro permanente de la venta.
+// particularidad (apartamento distinto, vencimientos de service especiales, etc.). Si target trae
+// ventaId, lo editado se guarda en esa venta al generar el documento (ver guardarEnVenta).
 function CertificadoGarantiaForm({ target, productos }) {
   const [cliente, setCliente] = useState(target.cliente || "");
   const [obra, setObra] = useState(target.obra || "");
@@ -19351,11 +19367,18 @@ function CertificadoGarantiaForm({ target, productos }) {
     garantiaTexto: garantiaTexto.trim() || textoGarantiaDefault,
   });
 
+  const guardarEnVenta = (d) => {
+    if (!target.ventaId) return;
+    updateItem(COLLECTIONS.ventas, target.ventaId, d);
+  };
+
   const descargar = async () => {
     setMsg(null);
     setOcupado("descargar");
     try {
-      await download(datos(), productos);
+      const d = datos();
+      await download(d, productos);
+      guardarEnVenta(d);
       setMsg({ tipo: "ok", texto: "Certificado descargado." });
     } catch (e) {
       setMsg({ tipo: "error", texto: mensajeErrorDocumento(e, "No se pudo generar el certificado. Probá de nuevo.") });
@@ -19371,6 +19394,7 @@ function CertificadoGarantiaForm({ target, productos }) {
       const bytes = await generate(d, productos);
       const ok = await compartirArchivo(bytes, nombreArchivo(d), `Certificado de garantía — ${d.cliente || ""}`);
       if (!ok) await download(d, productos);
+      guardarEnVenta(d);
       setMsg({ tipo: "ok", texto: ok ? "Certificado compartido." : "Este dispositivo no permite compartir archivos — se descargó el PDF." });
     } catch (e) {
       setMsg({ tipo: "error", texto: mensajeErrorDocumento(e, "No se pudo compartir el certificado. Probá de nuevo.") });
@@ -19381,7 +19405,8 @@ function CertificadoGarantiaForm({ target, productos }) {
   return (
     <div>
       <p className="text-xs mb-3" style={{ color: MUTED }}>
-        Revisá los datos antes de generar — podés editar cualquier campo para esta obra en particular, sin que afecte el registro de la venta.
+        Revisá los datos antes de generar — podés editar cualquier campo para esta obra en particular.
+        {target.ventaId && " Lo que edites acá queda guardado en esta venta, no hace falta volver a cargarlo la próxima vez."}
       </p>
       <Field label="Cliente"><TextInput value={cliente} onChange={(e) => setCliente(e.target.value)} /></Field>
       <Field label="Obra"><TextInput value={obra} onChange={(e) => setObra(e.target.value)} /></Field>

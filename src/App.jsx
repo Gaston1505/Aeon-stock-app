@@ -22684,6 +22684,8 @@ function PrecioMercadoForm({ onSave }) {
   const [empresa, setEmpresa] = useState("");
   const [precioGs, setPrecioGs] = useState("");
   const [precioUsd, setPrecioUsd] = useState("");
+  const [tipoPrecio, setTipoPrecio] = useState("contado");
+  const [cantidadCuotas, setCantidadCuotas] = useState("");
   const [fuenteTipo, setFuenteTipo] = useState(FUENTE_TIPOS_MERCADO[0]);
   const [notas, setNotas] = useState("");
   const [error, setError] = useState("");
@@ -22697,6 +22699,7 @@ function PrecioMercadoForm({ onSave }) {
       fecha, categoriaPrincipal, subcategoria: subcategoriasDisponibles ? subcategoria : "",
       especificacion: especificacion.trim(), marca: marca.trim(), empresa: empresa.trim(),
       precioGs: Number(precioGs) || 0, precioUsd: Number(precioUsd) || 0,
+      tipoPrecio, cantidadCuotas: tipoPrecio === "cuotas" ? (Number(cantidadCuotas) || 0) : 0,
       fuenteTipo, notas: notas.trim(), productoEquivalenteId: "",
     });
   };
@@ -22730,12 +22733,23 @@ function PrecioMercadoForm({ onSave }) {
         <Field label="Precio Gs"><TextInput type="number" value={precioGs} onChange={(e) => setPrecioGs(e.target.value)} /></Field>
         <Field label="Precio U$S"><TextInput type="number" value={precioUsd} onChange={(e) => setPrecioUsd(e.target.value)} /></Field>
       </div>
+      <div className="flex gap-2">
+        <Field label="Tipo de precio">
+          <select value={tipoPrecio} onChange={(e) => setTipoPrecio(e.target.value)} className="w-full text-sm px-3 py-2 rounded-md border outline-none" style={inputStyle}>
+            <option value="contado">Contado</option>
+            <option value="cuotas">Cuotas</option>
+          </select>
+        </Field>
+        {tipoPrecio === "cuotas" && (
+          <Field label="Cantidad de cuotas"><TextInput type="number" value={cantidadCuotas} onChange={(e) => setCantidadCuotas(e.target.value)} /></Field>
+        )}
+      </div>
       <Field label="Fuente">
         <select value={fuenteTipo} onChange={(e) => setFuenteTipo(e.target.value)} className="w-full text-sm px-3 py-2 rounded-md border outline-none" style={inputStyle}>
           {FUENTE_TIPOS_MERCADO.map((f) => <option key={f} value={f}>{f}</option>)}
         </select>
       </Field>
-      <Field label="Notas (ej: descuento aplicado, promo, cuotas)"><TextInput value={notas} onChange={(e) => setNotas(e.target.value)} /></Field>
+      <Field label="Notas (ej: descuento aplicado, promo)"><TextInput value={notas} onChange={(e) => setNotas(e.target.value)} /></Field>
       {error && <p className="text-xs mb-2" style={{ color: "#B91C1C" }}>{error}</p>}
       <PrimaryButton onClick={submit}>Guardar registro</PrimaryButton>
     </div>
@@ -22789,12 +22803,44 @@ function ConversorMonedaMercado({ monedaVista, onMonedaVista, tipoCambio, onTipo
   );
 }
 
+// Selector inline contado/cuotas — para no mezclar un precio en cuotas con uno de contado en la
+// comparación contra nuestro precio de lista (que siempre es de contado).
+function TipoPrecioEditor({ tipoPrecio, cantidadCuotas, onTipoPrecio, onCantidadCuotas }) {
+  const esCuotas = tipoPrecio === "cuotas";
+  return (
+    <div>
+      <div className="flex rounded-md border overflow-hidden" style={{ borderColor: BORDER, width: "fit-content" }}>
+        <button
+          onClick={() => onTipoPrecio("contado")}
+          className="text-xs px-2 py-1 font-medium"
+          style={{ backgroundColor: !esCuotas ? ACCENT : "#FFFFFF", color: !esCuotas ? "#FFFFFF" : MUTED }}
+        >
+          Contado
+        </button>
+        <button
+          onClick={() => onTipoPrecio("cuotas")}
+          className="text-xs px-2 py-1 font-medium"
+          style={{ backgroundColor: esCuotas ? ACCENT : "#FFFFFF", color: esCuotas ? "#FFFFFF" : MUTED }}
+        >
+          Cuotas
+        </button>
+      </div>
+      {esCuotas && (
+        <div className="mt-1" style={{ width: 70 }}>
+          <ComentarioEditor value={String(cantidadCuotas || "")} onSave={(v) => onCantidadCuotas(Number(v) || 0)} placeholder="Cant." />
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Una ficha de precio de mercado — editable inline, con el link al producto propio y el
 // semáforo de diferencia contra nuestro precio de lista.
 function PrecioMercadoCard({ r, productos, productosPorGrupo, onDelete, onUpdateField, monedaVista, tipoCambio }) {
   const producto = productos.find((p) => p.id === r.productoEquivalenteId);
   const nuestro = producto ? Number(producto.precioLista) || 0 : 0;
-  const diferencia = producto && nuestro && r.precioUsd ? ((r.precioUsd - nuestro) / nuestro) * 100 : null;
+  const esCuotas = r.tipoPrecio === "cuotas";
+  const diferencia = producto && nuestro && r.precioUsd && !esCuotas ? ((r.precioUsd - nuestro) / nuestro) * 100 : null;
   const enMoneda = precioEnMoneda(r, monedaVista, tipoCambio);
   return (
     <div className="p-3 rounded-lg border" style={{ borderColor: BORDER }}>
@@ -22830,6 +22876,14 @@ function PrecioMercadoCard({ r, productos, productosPorGrupo, onDelete, onUpdate
           <p className="text-[11px] mb-0.5" style={{ color: MUTED }}>Precio U$S</p>
           <ComentarioEditor value={String(r.precioUsd || "")} onSave={(v) => onUpdateField(r.id, "precioUsd", Number(v) || 0)} placeholder="0" />
         </div>
+        <div>
+          <p className="text-[11px] mb-0.5" style={{ color: MUTED }}>Tipo de precio</p>
+          <TipoPrecioEditor
+            tipoPrecio={r.tipoPrecio || "contado"} cantidadCuotas={r.cantidadCuotas}
+            onTipoPrecio={(v) => onUpdateField(r.id, "tipoPrecio", v)}
+            onCantidadCuotas={(v) => onUpdateField(r.id, "cantidadCuotas", v)}
+          />
+        </div>
       </div>
       <div className="mt-2">
         <p className="text-[11px] mb-1" style={{ color: MUTED }}>Producto equivalente en nuestro catálogo</p>
@@ -22842,10 +22896,14 @@ function PrecioMercadoCard({ r, productos, productosPorGrupo, onDelete, onUpdate
       {producto && (
         <div
           className="mt-2 px-2.5 py-2 rounded-md text-xs flex items-center justify-between flex-wrap gap-1"
-          style={{ backgroundColor: diferencia > 0 ? "#ECFDF5" : diferencia < 0 ? "#FEF2F2" : "#F7F8FA", color: INK }}
+          style={{ backgroundColor: esCuotas ? "#FEF3C7" : diferencia > 0 ? "#ECFDF5" : diferencia < 0 ? "#FEF2F2" : "#F7F8FA", color: INK }}
         >
           <span>Nuestro precio: U$S {nuestro.toLocaleString("es-PY")}</span>
-          {diferencia !== null && (
+          {esCuotas ? (
+            <span className="font-semibold" style={{ color: "#B45309" }}>
+              Precio en {r.cantidadCuotas ? `${r.cantidadCuotas} cuotas` : "cuotas"} — no comparable directo contra nuestro precio de contado
+            </span>
+          ) : diferencia !== null && (
             <span className="font-semibold">
               {/* diferencia = (precio del competidor - nuestro) / nuestro — positiva significa que el
                   competidor cobra más que nosotros, o sea que nosotros estamos más baratos. */}
@@ -23187,6 +23245,8 @@ function PrecioMayoristaForm({ onSave }) {
   const [cantidad, setCantidad] = useState("1");
   const [precioGs, setPrecioGs] = useState("");
   const [precioUsd, setPrecioUsd] = useState("");
+  const [tipoPrecio, setTipoPrecio] = useState("contado");
+  const [cantidadCuotas, setCantidadCuotas] = useState("");
   const [formaPago, setFormaPago] = useState("");
   const [garantia, setGarantia] = useState("");
   const [validezOferta, setValidezOferta] = useState("");
@@ -23220,6 +23280,7 @@ function PrecioMayoristaForm({ onSave }) {
       categoriaPrincipal, subcategoria: subcategoriasDisponibles ? subcategoria : "",
       marca: marca.trim(), modelo: modelo.trim(), descripcion: descripcion.trim(),
       cantidad: Number(cantidad) || 1, precioGs: Number(precioGs) || 0, precioUsd: Number(precioUsd) || 0,
+      tipoPrecio, cantidadCuotas: tipoPrecio === "cuotas" ? (Number(cantidadCuotas) || 0) : 0,
       formaPago: formaPago.trim(), garantia: garantia.trim(), validezOferta: validezOferta.trim(),
       equivalenteSugerido: equivalenteSugerido.trim(), notas: notas.trim(), productoEquivalenteId: "", foto,
     });
@@ -23256,6 +23317,17 @@ function PrecioMayoristaForm({ onSave }) {
       <div className="flex gap-2">
         <Field label="Precio unitario Gs"><TextInput type="number" value={precioGs} onChange={(e) => setPrecioGs(e.target.value)} /></Field>
         <Field label="Precio unitario U$S"><TextInput type="number" value={precioUsd} onChange={(e) => setPrecioUsd(e.target.value)} /></Field>
+      </div>
+      <div className="flex gap-2">
+        <Field label="Tipo de precio">
+          <select value={tipoPrecio} onChange={(e) => setTipoPrecio(e.target.value)} className="w-full text-sm px-3 py-2 rounded-md border outline-none" style={inputStyle}>
+            <option value="contado">Contado</option>
+            <option value="cuotas">Cuotas</option>
+          </select>
+        </Field>
+        {tipoPrecio === "cuotas" && (
+          <Field label="Cantidad de cuotas"><TextInput type="number" value={cantidadCuotas} onChange={(e) => setCantidadCuotas(e.target.value)} /></Field>
+        )}
       </div>
       <Field label="Forma de pago"><TextInput value={formaPago} onChange={(e) => setFormaPago(e.target.value)} placeholder="Ej: 50% anticipo, saldo contra entrega" /></Field>
       <Field label="Garantía"><TextInput value={garantia} onChange={(e) => setGarantia(e.target.value)} placeholder="Ej: 1 año contra defectos de fábrica" /></Field>
@@ -23332,7 +23404,8 @@ function PrecioMayoristaCard({ r, productos, productosPorGrupo, onDelete, onUpda
   const producto = productos.find((p) => p.id === r.productoEquivalenteId);
   const nuestro = producto ? Number(producto.precioLista) || 0 : 0;
   const enMoneda = precioEnMoneda(r, monedaVista, tipoCambio);
-  const diferencia = producto && nuestro && enMoneda ? ((enMoneda.valor - nuestro) / nuestro) * 100 : null;
+  const esCuotas = r.tipoPrecio === "cuotas";
+  const diferencia = producto && nuestro && enMoneda && !esCuotas ? ((enMoneda.valor - nuestro) / nuestro) * 100 : null;
   return (
     <div className="p-3 rounded-lg border" style={{ borderColor: BORDER }}>
       <div className="flex items-start justify-between gap-2">
@@ -23382,6 +23455,14 @@ function PrecioMayoristaCard({ r, productos, productosPorGrupo, onDelete, onUpda
           <ComentarioEditor value={String(r.precioUsd || "")} onSave={(v) => onUpdateField(r.id, "precioUsd", Number(v) || 0)} placeholder="0" />
         </div>
         <div>
+          <p className="text-[11px] mb-0.5" style={{ color: MUTED }}>Tipo de precio</p>
+          <TipoPrecioEditor
+            tipoPrecio={r.tipoPrecio || "contado"} cantidadCuotas={r.cantidadCuotas}
+            onTipoPrecio={(v) => onUpdateField(r.id, "tipoPrecio", v)}
+            onCantidadCuotas={(v) => onUpdateField(r.id, "cantidadCuotas", v)}
+          />
+        </div>
+        <div>
           <p className="text-[11px] mb-0.5" style={{ color: MUTED }}>Forma de pago</p>
           <ComentarioEditor value={r.formaPago} onSave={(v) => onUpdateField(r.id, "formaPago", v)} placeholder="Ej: 50% anticipo, saldo contra entrega" />
         </div>
@@ -23411,10 +23492,14 @@ function PrecioMayoristaCard({ r, productos, productosPorGrupo, onDelete, onUpda
       {producto && (
         <div
           className="mt-2 px-2.5 py-2 rounded-md text-xs flex items-center justify-between flex-wrap gap-1"
-          style={{ backgroundColor: diferencia > 0 ? "#ECFDF5" : diferencia < 0 ? "#FEF2F2" : "#F7F8FA", color: INK }}
+          style={{ backgroundColor: esCuotas ? "#FEF3C7" : diferencia > 0 ? "#ECFDF5" : diferencia < 0 ? "#FEF2F2" : "#F7F8FA", color: INK }}
         >
           <span>Nuestro precio: U$S {nuestro.toLocaleString("es-PY")}</span>
-          {diferencia !== null && (
+          {esCuotas ? (
+            <span className="font-semibold" style={{ color: "#B45309" }}>
+              Precio en {r.cantidadCuotas ? `${r.cantidadCuotas} cuotas` : "cuotas"} — no comparable directo contra nuestro precio de contado
+            </span>
+          ) : diferencia !== null && (
             <span className="font-semibold">
               {diferencia > 0 ? "Estamos más baratos" : diferencia < 0 ? "Estamos más caros" : "Mismo precio"} ({diferencia > 0 ? "+" : ""}{fmtN(diferencia, 1)}%)
             </span>

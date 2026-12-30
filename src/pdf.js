@@ -2023,7 +2023,7 @@ export async function generateActaEntregaPdf(datos, productos = []) {
     const startX = MARGIN;
     rect(startX, y - 18, CONTENT_W, 18, { fill: ACCENT_LIGHT });
     let cx = startX;
-    [["Modelo", colModelo], ["Foto", colFoto], ["Descripción", colDescripcion], ["Cantidad entregada", colCant]].forEach(([label, w]) => {
+    [["Modelo", colModelo], ["Foto", colFoto], ["Descripción", colDescripcion], ["Cantidad", colCant]].forEach(([label, w]) => {
       centerText(label, cx, y, w, 18, { bold: true, color: ACCENT });
       cx += w;
     });

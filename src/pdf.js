@@ -151,8 +151,19 @@ export function montoEnLetras(monto) {
 }
 
 // ---------- Helpers ----------
+// Las fuentes estándar de pdf-lib (Helvetica) solo soportan WinAnsi — texto de fichas técnicas
+// copiado de fábricas chinas a veces trae símbolos como ℃ que no entran ahí y hacen explotar la
+// generación del PDF entero. Se reemplazan los casos conocidos y, si queda algo fuera de rango, se
+// cae a "?" en vez de romper el documento.
+function sanitizePdfText(str) {
+  return String(str ?? "")
+    .replace(/℃/g, "°C")
+    .replace(/℉/g, "°F")
+    .replace(/[^\x00-\xFF]/g, "?");
+}
+
 function wrapText(font, text, size, maxWidth) {
-  const words = String(text || "").split(/\s+/).filter(Boolean);
+  const words = sanitizePdfText(text).split(/\s+/).filter(Boolean);
   const lines = [];
   let current = "";
   for (const word of words) {
@@ -174,7 +185,7 @@ function wrapText(font, text, size, maxWidth) {
 // guión que entre dentro del ancho disponible, o a la fuerza si ni así entra.
 function wrapCodigo(font, texto, size, maxWidth) {
   const lineas = [];
-  let resto = String(texto || "");
+  let resto = sanitizePdfText(texto);
   while (resto && font.widthOfTextAtSize(resto, size) > maxWidth) {
     let corte = resto.length - 1;
     while (corte > 1 && font.widthOfTextAtSize(resto.slice(0, corte), size) > maxWidth) corte--;

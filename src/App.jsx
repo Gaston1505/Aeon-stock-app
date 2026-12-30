@@ -8009,8 +8009,8 @@ function valuacionTransito(transitoEnvios, productos) {
 // montacargas suelen cotizarse en guaraníes acá en Paraguay (ej. el presupuesto de Tdex viene en
 // Gs.), aunque se puede pisar por envío porque no todos los despachantes cotizan igual.
 const ETAPAS_CRONOGRAMA_TRANSITO = [
-  { key: "adelantoFabrica", label: "Adelanto a fábrica (30%)", hint: "Seña inicial del pedido", monedaDefault: "USD" },
-  { key: "pagoFinalFabrica", label: "Saldo a fábrica (70%)", hint: "Al terminar la producción", monedaDefault: "USD" },
+  { key: "adelantoFabrica", label: "Adelanto a fábrica (30%)", hint: "Seña inicial del pedido. PI de la fábrica → despachante genera la orden de pago (imprescindible para transferir) → transferencia → comprobante a la fábrica (queda copia archivada).", monedaDefault: "USD" },
+  { key: "pagoFinalFabrica", label: "Saldo a fábrica (70%)", hint: "Al terminar la producción. Mismo circuito que el adelanto: PI → orden de pago del despachante → transferencia → comprobante a la fábrica y a Shiny.", monedaDefault: "USD" },
   { key: "comisionShiny", label: "Comisión Shiny", hint: "Inspección de mercadería y supervisión de carga del contenedor", monedaDefault: "USD" },
   { key: "documentacion", label: "Documentación (naviera / despachante)", hint: "Booking, factura comercial, packing list, BL (draft → definitivo), certificado de origen y seguro si aplica.", sinMonto: true },
   { key: "fleteNaviero", montoKey: "flete", label: "Flete marítimo / gastos locales (naviera)", hint: "Flete + gastos locales + emisión de BL, al representante de la naviera en Paraguay (ej. Mega Transport). Se paga a 30 días de la factura — no hace falta pagarlo de inmediato.", monedaDefault: "USD" },
@@ -25904,7 +25904,7 @@ function EtapaCronogramaRow({ etapa, entrada, monto, esProxima, onGuardar, onSub
           <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: estado.color }} />
           <div className="min-w-0">
             <p className="text-xs font-medium truncate" style={{ color: INK }}>{etapa.label}</p>
-            <p className="text-[11px] truncate" style={{ color: MUTED }}>
+            <p className="text-[11px] truncate" style={{ color: MUTED }} title={etapa.hint}>
               {etapa.hint}
               {!etapa.sinMonto && monto > 0 && ` · U$S ${monto.toLocaleString("es-PY")}`}
               {!etapa.sinMonto && monto <= 0 && Number(entrada?.montoEstimado) > 0 && (

@@ -1766,6 +1766,22 @@ function quitarDiagramaConexion(producto, lado) {
     .catch((e) => console.error("Firestore update error (quitar diagramaConexion)", producto.id, e));
 }
 
+// Medidas para instalación (termocalefones): igual que el diagrama de conexión, va a Storage
+// (no a la ficha técnica) porque son planos aparte, tomados de una ficha genérica del fabricante
+// y todavía sin confirmar contra el producto real — por eso se muestran en rojo en el Catálogo.
+async function subirMedidasInstalacion(productoId, file) {
+  const path = `productos/${productoId}/medidas-instalacion/${Date.now()}_${file.name}`;
+  const archivoRef = storageRef(storage, path);
+  await uploadBytes(archivoRef, file);
+  const url = await getDownloadURL(archivoRef);
+  return updateDoc(doc(db, COLLECTIONS.productos, productoId), { medidasInstalacionUrl: url, medidasInstalacionNombre: file.name })
+    .catch((e) => console.error("Firestore update error (medidasInstalacion)", productoId, e));
+}
+function quitarMedidasInstalacion(producto) {
+  return updateDoc(doc(db, COLLECTIONS.productos, producto.id), { medidasInstalacionUrl: "", medidasInstalacionNombre: "" })
+    .catch((e) => console.error("Firestore update error (quitar medidasInstalacion)", producto.id, e));
+}
+
 // Fotos de factura de un service de mantenimiento (instaladora/cliente) viven en su propia
 // colección, no en visitasPostventa — mismo motivo que fichasTecnicas: una visita tiene varias
 // unidades (deptos) en un solo documento, y cargar fotos ahí dejaría ese doc pesado para TODOS los
@@ -13054,6 +13070,7 @@ function ProductoForm({ producto, defaults, matrizCostos, productos, onSave, onC
   const [avisoFicha, setAvisoFicha] = useState("");
   const [diagramaInteriorFile, setDiagramaInteriorFile] = useState(null);
   const [diagramaExteriorFile, setDiagramaExteriorFile] = useState(null);
+  const [medidasInstalacionFile, setMedidasInstalacionFile] = useState(null);
   const [alimentacionPrincipalLado, setAlimentacionPrincipalLado] = useState(producto?.alimentacionPrincipalLado || "");
   const [error, setError] = useState("");
   const [guardando, setGuardando] = useState(false);
@@ -13186,6 +13203,7 @@ function ProductoForm({ producto, defaults, matrizCostos, productos, onSave, onC
       if (fichaDataUrl && id) await guardarFichaTecnica(id, fichaDataUrl);
       if (diagramaInteriorFile && id) await subirDiagramaConexion(id, "interior", diagramaInteriorFile);
       if (diagramaExteriorFile && id) await subirDiagramaConexion(id, "exterior", diagramaExteriorFile);
+      if (medidasInstalacionFile && id) await subirMedidasInstalacion(id, medidasInstalacionFile);
     } catch (err) {
       setError("No se pudo leer la ficha técnica. Probá de nuevo.");
       setGuardando(false);
@@ -13458,6 +13476,18 @@ function ProductoForm({ producto, defaults, matrizCostos, productos, onSave, onC
         </>
       )}
 
+      {categoriaPrincipal === "Termocalefones" && !esRepuesto && producto?.id && (
+        <>
+          <Field label="Medidas para instalación (PDF) — en rojo hasta confirmar con fábrica">
+            <input type="file" accept="application/pdf" onChange={(e) => setMedidasInstalacionFile(e.target.files?.[0] || null)} className="text-xs" />
+          </Field>
+          {medidasInstalacionFile && <p className="text-xs mb-2" style={{ color: MUTED }}>{medidasInstalacionFile.name} ({fmtN(medidasInstalacionFile.size / 1024, 0)}KB)</p>}
+          {producto?.medidasInstalacionNombre && !medidasInstalacionFile && (
+            <p className="text-xs mb-2" style={{ color: MUTED }}>Actual: {producto.medidasInstalacionNombre} (se conserva si no subís uno nuevo)</p>
+          )}
+        </>
+      )}
+
       {error && <p className="text-xs mb-2" style={{ color: "#B91C1C" }}>{error}</p>}
       <PrimaryButton onClick={submit} disabled={guardando}>
         {guardando ? "Guardando..." : producto ? "Guardar cambios" : "Guardar producto"}
@@ -13660,6 +13690,17 @@ function ProductoCard({ p, onEdit, onDelete, onQuitarFicha, onQuitarDiagrama, st
               </button>
             </div>
           ))}
+        </div>
+      )}
+
+      {p.medidasInstalacionUrl && (
+        <div className="mt-1.5 flex items-center gap-1.5">
+          <a href={p.medidasInstalacionUrl} target="_blank" rel="noreferrer" className="text-xs flex items-center gap-1 font-medium" style={{ color: "#B91C1C" }}>
+            <AlertTriangle size={13} /> Medidas para instalación (sin confirmar con fábrica)
+          </a>
+          <button onClick={() => quitarMedidasInstalacion(p)} title="Quitar medidas de instalación">
+            <X size={12} style={{ color: MUTED }} />
+          </button>
         </div>
       )}
     </div>

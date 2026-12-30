@@ -14,6 +14,9 @@ rules_version = '2';
 //   productos/{productoId}/diagrama-{interior|exterior}/{fileName} (ver subirDiagramaConexion en
 //   App.jsx). Va a Storage y no al documento de Firestore porque son PDFs de fábrica pesados
 //   (hasta varios MB) que romperían el límite de 1MB por documento.
+// - Medidas para instalación de un producto de Termocalefón, bajo
+//   productos/{productoId}/medidas-instalacion/{fileName} (ver subirMedidasInstalacion en
+//   App.jsx). Mismo motivo que el diagrama de conexión; ya cubierto por el mismo wildcard de abajo.
 // - Firma de Gastón para los PDF/Excel, en privado/firma-gaston.png (ver src/firma.js). Se lee con
 //   la sesión del admin (getBytes), nunca con getDownloadURL, que crearía un enlace público.
 // Mismo alcance "solo admin" para todos, igual que las colecciones "transito" y "cotizaciones"

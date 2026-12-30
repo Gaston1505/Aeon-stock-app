@@ -3452,12 +3452,12 @@ export default function App() {
       const dataUrl = await compressImage(file);
       updateVentaEstado(ventaId, campoData, dataUrl);
       updateVentaEstado(ventaId, campoNombre, file.name);
-      return { comprimido: false };
+      return { comprimido: false, dataUrl, tipo: "image/jpeg", nombre: file.name };
     }
     const { dataUrl, comprimido } = await prepararPdfParaFirestore(file);
     updateVentaEstado(ventaId, campoData, dataUrl);
     updateVentaEstado(ventaId, campoNombre, file.name);
-    return { comprimido };
+    return { comprimido, dataUrl, tipo: "application/pdf", nombre: file.name };
   };
 
   // Ficha de Venta y garantía a partir de una cotización Ganada: una ficha por obra, con
@@ -3730,6 +3730,12 @@ export default function App() {
   const guardarFacturaObra = async (factura) => {
     const { id, ...data } = factura;
     const quien = { email: auth.currentUser?.email || null, uid: auth.currentUser?.uid || null };
+    // Mismo archivo real que en la ficha de venta (Garantías/Salidas): si esta factura ya está
+    // atada a una cotización puntual, reflejamos el adjunto ahí también para no subirlo dos veces.
+    if (data.cotizacionId && data.archivo) {
+      const venta = ventas.find((v) => v.cotizacionId === data.cotizacionId);
+      if (venta) updateItem(COLLECTIONS.ventas, venta.id, { facturaData: data.archivo.data, facturaNombre: data.archivo.nombre });
+    }
     if (id) {
       await updateDoc(doc(db, COLLECTIONS.facturasObra, id), { ...data, modificadoPorEmail: quien.email, modificadoEn: Date.now() });
       return id;
@@ -6895,6 +6901,9 @@ function SalidasPorRemito({ movimientos, productos, equipos, pedidos, ventas, co
   const [abiertos, setAbiertos] = useState(() => new Set());
   const [avisoFactura, setAvisoFactura] = useState("");
   const [historialAbierto, setHistorialAbierto] = useState(false);
+  // Cuando la obra tiene más de una factura cargada (anticipo/saldo) no hay forma de adivinar a
+  // cuál corresponde la que se acaba de subir acá — se le pregunta al usuario cuál asociar.
+  const [eligiendoFacturaObra, setEligiendoFacturaObra] = useState(null); // { archivo, candidatas }
   const toggle = (k) => setAbiertos((prev) => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const productoDe = (m) => productoDeCodigo(m.modelo || m.codigo, equipos, productos) || productoDeCodigo(m.codigo, equipos, productos);
   const grupos = useMemo(
@@ -6990,8 +6999,17 @@ function SalidasPorRemito({ movimientos, productos, equipos, pedidos, ventas, co
             onSubirFoto={onSubirFoto && ((file) => onSubirFoto(g, file))}
             factura={venta?.facturaData}
             onSubirFactura={venta && onAdjuntarFactura && (async (file) => {
-              const { comprimido } = await onAdjuntarFactura(venta.id, file);
+              const { comprimido, dataUrl, tipo, nombre } = await onAdjuntarFactura(venta.id, file);
               setAvisoFactura(comprimido ? "La factura pesaba más de 650 KB — se comprimió para poder guardarla." : "");
+              // Mismo archivo real: lo reflejamos también en Cotizaciones (facturasObra) para no
+              // tener que subirlo de nuevo ahí. Si hay una sola factura cargada para esta obra, se
+              // asocia sola; si hay varias (anticipo/saldo), no hay forma de adivinar cuál es y se
+              // le pregunta al usuario.
+              if (onGuardarFactura && dataUrl) {
+                const archivo = { nombre, tipo, data: dataUrl };
+                if (facturasDeEstaObra.length === 1) onGuardarFactura({ ...facturasDeEstaObra[0], archivo });
+                else if (facturasDeEstaObra.length > 1) setEligiendoFacturaObra({ archivo, candidatas: facturasDeEstaObra });
+              }
             })}
             acta={acta}
             onSubirActa={onSubirActa && (async (file) => {
@@ -7042,6 +7060,27 @@ function SalidasPorRemito({ movimientos, productos, equipos, pedidos, ventas, co
   return (
     <div className="space-y-3">
       {avisoFactura && <p className="text-xs mb-1" style={{ color: "#B45309" }}>{avisoFactura}</p>}
+      {eligiendoFacturaObra && (
+        <div className="p-2.5 rounded-lg border" style={{ borderColor: ACCENT, backgroundColor: "#FFFBEB" }}>
+          <p className="text-xs font-medium mb-2" style={{ color: INK }}>
+            Esta obra tiene más de una factura cargada en Cotizaciones — ¿a cuál asociamos también este archivo?
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {eligiendoFacturaObra.candidatas.map((f) => (
+              <SecondaryButton
+                key={f.id}
+                onClick={async () => {
+                  await onGuardarFactura({ ...f, archivo: eligiendoFacturaObra.archivo });
+                  setEligiendoFacturaObra(null);
+                }}
+              >
+                Factura {f.numero || "(sin número)"} · {fmtDate(f.fecha)} · {usd(f.monto)}
+              </SecondaryButton>
+            ))}
+            <SecondaryButton onClick={() => setEligiendoFacturaObra(null)}>No asociar</SecondaryButton>
+          </div>
+        </div>
+      )}
       {gruposActivos.length === 0 && gruposHistorial.length > 0 ? (
         <p className="text-sm" style={{ color: MUTED }}>No hay remitos en curso — todo lo que hay está completo, mirá el Historial de abajo.</p>
       ) : (
